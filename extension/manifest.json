@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "BasicOps task drawer",
+  "name": "BasicOps Claude Extension",
   "version": "0.1.0",
   "description": "A Claude session bound to the BasicOps task you have open, and to a folder on this Mac.",
   "permissions": [
