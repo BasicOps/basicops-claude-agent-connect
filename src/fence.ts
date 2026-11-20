@@ -38,9 +38,44 @@ export const isWithin = (p: string, roots: string[]) => {
   return roots.some((r) => target === r || target.startsWith(r.endsWith(sep) ? r : r + sep));
 };
 
-/** Allowed roots: the configured folders, plus each skill plugin and the real folders its skills link to. */
+/**
+ * Claude Code's own notes folder for a working folder.
+ *
+ * Memory for a project is not kept in the project. It lives under
+ * `~/.claude/projects/<the folder's path, with every character that is not a
+ * letter, digit or dash turned into one>/memory`, and Claude Code loads that
+ * folder's index into every session started in the folder. So an agent is
+ * handed a list of what it remembers and then refused when it reads any of
+ * it, which is how a turn in ~/src/Basicops-GTM came to be denied its own
+ * notes. They are part of working in that folder, not somewhere else.
+ *
+ * Only `memory/`. The rest of that folder is session transcripts: a record of
+ * the work rather than something the work needs, and far more than the agent
+ * was ever meant to see.
+ *
+ * The folder is named even when it does not exist yet, so an agent can write
+ * its first note. Two folders whose names differ only in punctuation share one
+ * encoded name, which is Claude Code's own behaviour; it means a fence can be
+ * widened to a sibling project's notes, never beyond this user's own.
+ */
+export function notesFor(dir: string): string {
+  return join(homedir(), ".claude", "projects", dir.replace(/[^a-zA-Z0-9-]/g, "-"), "memory");
+}
+
+/**
+ * Allowed roots: the configured folders and their notes, plus each skill
+ * plugin and the real folders its skills link to.
+ */
 export function fenceRoots(allowedDirs: string[], pluginPaths: string[]): string[] {
-  const roots = allowedDirs.map((d) => real(resolve(expandHome(d))));
+  const roots: string[] = [];
+  for (const d of allowedDirs) {
+    // Both spellings: Claude Code names its folder after the path it was
+    // started in, which for a symlinked checkout is not the real one.
+    const asked = resolve(expandHome(d));
+    const dir = real(asked);
+    roots.push(dir, real(notesFor(dir)));
+    if (asked !== dir) roots.push(real(notesFor(asked)));
+  }
   for (const p of pluginPaths) {
     roots.push(real(p));
     try {

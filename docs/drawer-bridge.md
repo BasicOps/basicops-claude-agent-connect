@@ -25,7 +25,7 @@ and prints the panel URL. Open it, paste a task id and a folder, and talk.
 |-----|---------|
 | `token` | Shared secret every request carries. Generated for you. |
 | `port` | Loopback port. Default 4710. |
-| `allowedDirs` | Folders a turn may touch. Empty means any folder, which is not what you want once this is real. |
+| `allowedDirs` | Folders a turn may touch, each carrying its Claude notes folder (see below). Empty means any folder, which is not what you want once this is real. |
 | `origins` | Browser origins allowed to call the bridge, e.g. `https://app.basicops.com`. |
 | `claudePath` | Claude Code binary. Default: `claude` on PATH. |
 | `claudeAiConnectors` | claude.ai connectors a turn may use, by name. Empty (the default) denies every one. |
@@ -94,6 +94,23 @@ Finding the parent takes two routes, because neither covers everything:
 
 The API does not help here: `get_task` returns the project, not the parent
 task, so the parent can only be found from what is on screen.
+
+### An allowed folder carries its notes
+
+Claude Code does not keep a project's memory in the project. It lives in
+`~/.claude/projects/<the folder's path, with every character that is not a
+letter, digit or dash turned into one>/memory`, and the index is loaded into
+every session that starts in that folder.
+
+So a fenced turn was handed a list of what it remembered and then refused when
+it read any of it: a turn in `~/src/Basicops-GTM` could see that
+`linkedin-strategy-2026-10.md` existed and not open it, because the notes are
+under `~/.claude`, not `~/src`. Each allowed folder now brings that one folder
+with it.
+
+Only `memory/`. The rest of `~/.claude/projects/<folder>/` is session
+transcripts: a record of the work, not something the work needs. It is named
+even when it does not exist yet, so an agent can write its first note.
 
 ### Anchoring a folder to a project
 
