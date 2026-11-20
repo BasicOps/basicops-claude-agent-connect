@@ -1,0 +1,742 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent drawer in BasicOps</title>
+<style>
+  :root {
+    --navy: #0a4353;
+    --navy-hi: #155d72;
+    --teal: #2c9ab7;
+    --teal-dk: #1f7f99;
+    --ink: #1d2b31;
+    --mute: #6b7c83;
+    --line: #e3e8ea;
+    --page: #f4f6f7;
+    --amber: #f0a830;
+    --sel: #fff8e6;
+    --red: #e35b4b;
+    --ok: #3f9d6d;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: var(--ink);
+    background: #0a2a35;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ---- the strip above the mockup, not part of the product ---- */
+  .guide {
+    flex: none;
+    background: #072029;
+    color: #cfe6ed;
+    padding: 10px 16px;
+    display: flex;
+    gap: 18px;
+    align-items: center;
+    font-size: 12px;
+    border-bottom: 1px solid #0f3b49;
+  }
+  .guide b { color: #fff; font-weight: 600; }
+  .guide .steps { display: flex; gap: 8px; flex-wrap: wrap; }
+  .guide button {
+    font: inherit;
+    background: #0e4151;
+    color: #d8eef5;
+    border: 1px solid #1b6076;
+    border-radius: 14px;
+    padding: 3px 11px;
+    cursor: pointer;
+  }
+  .guide button:hover { background: #156179; color: #fff; }
+  .guide .note { margin-left: auto; color: #7fa8b5; }
+
+  /* ---- app shell ---- */
+  .app { flex: 1; display: flex; min-height: 0; background: #fff; }
+
+  .sidebar {
+    width: 176px; flex: none; background: var(--navy); color: #eaf5f8;
+    display: flex; flex-direction: column; padding-bottom: 10px;
+  }
+  .logo { display: flex; align-items: center; gap: 7px; padding: 14px 14px 16px; font-size: 15px; font-weight: 600; letter-spacing: .2px; }
+  .logo .mark { width: 17px; height: 17px; border-radius: 50%; border: 2px solid #fff; display: grid; place-items: center; font-size: 9px; }
+  .nav a {
+    display: flex; align-items: center; gap: 9px; padding: 7px 14px; color: #dbeef4;
+    text-decoration: none; font-size: 13px;
+  }
+  .nav a.on { background: var(--navy-hi); color: #fff; font-weight: 600; }
+  .nav .ic { width: 15px; text-align: center; opacity: .9; }
+  .nav .badge { margin-left: auto; width: 15px; height: 15px; border-radius: 50%; background: var(--red); color: #fff; font-size: 9px; display: grid; place-items: center; }
+  .nav .plus { margin-left: auto; width: 15px; height: 15px; border-radius: 50%; background: var(--teal); color: #fff; font-size: 11px; display: grid; place-items: center; }
+  .projects { margin-top: 2px; }
+  .projects a { font-size: 12.5px; padding: 5px 14px; color: #b9d7e0; }
+  .projects .star { color: var(--amber); }
+  .projects .star.off { color: #4a7d8c; }
+  .sidebar .bottom { margin-top: auto; }
+
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .topbar { height: 42px; flex: none; display: flex; align-items: center; padding: 0 14px; gap: 8px; border-bottom: 1px solid var(--line); }
+  .topbar h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .topbar .dots { color: var(--mute); cursor: default; }
+  .topbar .right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+  .qmark { width: 17px; height: 17px; border-radius: 50%; background: var(--teal); color: #fff; font-size: 11px; display: grid; place-items: center; }
+
+  .viewtabs { height: 34px; flex: none; display: flex; align-items: stretch; gap: 2px; padding: 0 10px; border-bottom: 1px solid var(--line); }
+  .viewtabs span { padding: 0 12px; display: grid; place-items: center; font-size: 12.5px; color: var(--mute); border-bottom: 2px solid transparent; cursor: default; }
+  .viewtabs span.on { color: var(--teal); border-bottom-color: var(--teal); font-weight: 600; }
+  .viewtabs .search { margin-left: auto; align-self: center; width: 210px; border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px; color: #9aa9af; font-size: 12px; }
+
+  .toolbar { height: 40px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 10px; }
+  .btn { font: inherit; font-size: 12.5px; border: 1px solid var(--line); background: #fff; color: var(--ink); border-radius: 4px; padding: 4px 10px; cursor: pointer; display: inline-flex; gap: 5px; align-items: center; }
+  .btn.pri { background: var(--teal); border-color: var(--teal); color: #fff; font-weight: 600; }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .toggle { margin-left: 2px; display: inline-flex; align-items: center; gap: 6px; color: var(--mute); font-size: 12.5px; }
+  .toggle .sw { width: 24px; height: 13px; border-radius: 7px; background: var(--teal); position: relative; }
+  .toggle .sw::after { content: ""; position: absolute; right: 2px; top: 2px; width: 9px; height: 9px; border-radius: 50%; background: #fff; }
+
+  .split { flex: 1; display: flex; min-height: 0; border-top: 1px solid var(--line); }
+
+  /* ---- task list ---- */
+  .tasklist { width: 400px; flex: none; border-right: 1px solid var(--line); overflow: auto; }
+  .group { display: flex; align-items: center; gap: 8px; padding: 9px 12px; font-weight: 600; font-size: 13px; border-bottom: 1px solid var(--line); }
+  .group .count { background: #eef2f3; color: var(--mute); border-radius: 9px; padding: 0 7px; font-size: 11px; font-weight: 600; }
+  .trow { display: flex; align-items: center; gap: 9px; padding: 8px 12px; border-bottom: 1px solid #eff3f4; cursor: pointer; position: relative; }
+  .trow:hover { background: #fafcfc; }
+  .trow.on { background: var(--sel); box-shadow: inset 3px 0 0 var(--amber); }
+  .box { width: 15px; height: 15px; flex: none; border: 2px solid #cfd8dc; border-radius: 3px; }
+  .box.doing { border-color: var(--amber); }
+  .box.done { border-color: var(--ok); background: var(--ok); position: relative; }
+  .box.done::after { content: "✓"; color: #fff; font-size: 10px; position: absolute; inset: 0; display: grid; place-items: center; }
+  .av { width: 20px; height: 20px; flex: none; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 9px; font-weight: 700; }
+  .trow .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .trow .meta { display: flex; gap: 7px; align-items: center; color: var(--mute); font-size: 11px; }
+  .pill { border-radius: 3px; padding: 1px 5px; font-size: 10.5px; color: #fff; background: var(--teal); }
+  .pill.late { background: var(--red); }
+  /* an agent working on a task you are not looking at */
+  .working { display: inline-flex; align-items: center; gap: 4px; color: var(--teal); font-size: 10.5px; font-weight: 600; }
+  .working .spin { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--teal); border-top-color: transparent; animation: spin .8s linear infinite; }
+  .unread { width: 7px; height: 7px; border-radius: 50%; background: var(--teal); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ---- task details ---- */
+  .details { flex: 1; min-width: 0; display: flex; flex-direction: column; border-top: 2px solid var(--red); }
+  .crumb { display: flex; align-items: center; gap: 8px; padding: 7px 14px; font-size: 12px; color: var(--mute); }
+  .crumb .right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+  .status { background: var(--amber); color: #fff; border-radius: 3px; padding: 1px 7px; font-size: 11px; font-weight: 600; }
+  .ttitle { display: flex; align-items: center; gap: 10px; padding: 2px 14px 6px; }
+  .ttitle .box { width: 17px; height: 17px; }
+  .ttitle h2 { margin: 0; font-size: 17px; font-weight: 600; }
+  .trow2 { padding: 2px 14px; color: var(--mute); font-size: 12.5px; display: flex; align-items: center; gap: 7px; }
+  .dtabs { display: flex; gap: 2px; padding: 8px 10px 0; border-bottom: 1px solid var(--line); }
+  .dtabs span { padding: 5px 12px; font-size: 12.5px; color: var(--mute); border-bottom: 2px solid transparent; cursor: default; }
+  .dtabs span.on { color: var(--teal); border-bottom-color: var(--teal); font-weight: 600; }
+  .dtabs .dot { color: var(--teal); }
+  .thread { flex: 1; overflow: auto; padding: 12px 14px; }
+  .msg { display: flex; gap: 9px; margin-bottom: 14px; }
+  .msg .who { font-weight: 600; font-size: 12.5px; }
+  .msg .when { color: #9aa9af; font-size: 11px; margin-left: 6px; }
+  .agentbadge { background: #eceff1; color: #5b6b70; border-radius: 3px; padding: 0 5px; font-size: 10px; font-weight: 600; margin-left: 5px; }
+  .msg p { margin: 3px 0 4px; }
+  .seen { color: #9aa9af; font-size: 11px; }
+  .msg.fresh { animation: pop .5s ease; }
+  @keyframes pop { from { background: #e9f6fa; } to { background: transparent; } }
+  .composer { flex: none; border-top: 1px solid var(--line); padding: 10px 14px; }
+  .composer .fake { border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; color: #9aa9af; }
+
+  /* ---- the drawer ---- */
+  .drawer { width: 392px; flex: none; border-left: 1px solid var(--line); background: #fcfdfd; display: flex; flex-direction: column; min-height: 0; }
+  .dhead { flex: none; padding: 9px 12px; border-bottom: 1px solid var(--line); background: #fff; }
+  .dhead .line1 { display: flex; align-items: center; gap: 7px; }
+  .dhead .title { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dhead .dot { width: 7px; height: 7px; border-radius: 50%; background: #cbd5d8; flex: none; }
+  .dhead .dot.live { background: var(--ok); }
+  .dhead .dot.busy { background: var(--teal); animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .dhead .icon { margin-left: auto; color: var(--mute); cursor: pointer; }
+  .dhead .line2 { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--mute); font-size: 11.5px; flex-wrap: wrap; }
+  .chip { border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; background: #fff; cursor: pointer; }
+  .chip:hover { border-color: var(--teal); color: var(--teal-dk); }
+  .chip.locked { border-color: var(--amber); color: #a06a00; background: #fff8e6; }
+
+  .dbody { flex: 1; overflow: auto; padding: 12px; }
+  .row { margin-bottom: 11px; font-size: 13px; }
+  .row.you { background: #eef4f6; border-radius: 8px; padding: 7px 10px; }
+  .row.tool { color: var(--mute); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-left: 2px solid var(--line); padding-left: 8px; }
+  .row.note { color: var(--mute); font-size: 11.5px; font-style: italic; }
+  .row.err { color: var(--red); font-size: 12px; }
+  .row.agent { white-space: pre-wrap; }
+  .row.agent b { font-weight: 600; }
+  .row.agent code { background: #eef2f3; border-radius: 3px; padding: 0 4px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+  .empty { color: #9aa9af; font-size: 12px; text-align: center; padding: 20px 0; }
+  .ask { border: 1px solid #f0d9a8; background: #fffaf0; border-radius: 6px; padding: 9px 10px; margin-bottom: 11px; }
+  .ask .what { font-weight: 600; font-size: 12.5px; margin-bottom: 5px; }
+  .ask pre { margin: 0 0 8px; background: #fff; border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; font-size: 11.5px; white-space: pre-wrap; max-height: 120px; overflow: auto; }
+  .ask .bar { display: flex; gap: 6px; }
+  .done { margin: -4px 0 12px; display: flex; gap: 8px; align-items: center; }
+  .done .cost { color: #9aa9af; font-size: 11px; }
+  .linkbtn { background: none; border: none; color: var(--teal-dk); font: inherit; font-size: 11.5px; cursor: pointer; padding: 0; text-decoration: underline; }
+
+  .dfoot { flex: none; border-top: 1px solid var(--line); background: #fff; padding: 8px 10px 10px; }
+  .dfoot textarea { width: 100%; border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; font: inherit; resize: none; height: 54px; }
+  .dfoot textarea:focus { outline: none; border-color: var(--teal); }
+  .dbar { display: flex; align-items: center; gap: 8px; margin-top: 7px; }
+  .dbar label { display: inline-flex; align-items: center; gap: 5px; color: var(--mute); font-size: 12px; cursor: pointer; }
+  .dbar .sp { margin-left: auto; }
+
+  .rail { width: 46px; flex: none; border-left: 1px solid var(--line); padding: 10px 0; display: flex; flex-direction: column; align-items: center; gap: 7px; }
+  .rail .av { width: 24px; height: 24px; font-size: 10px; }
+
+  .bind { border: 1px dashed var(--teal); background: #f2fafc; border-radius: 6px; padding: 10px; margin-bottom: 11px; }
+  .bind .what { font-size: 12.5px; margin-bottom: 7px; }
+  .bind select { font: inherit; font-size: 12.5px; padding: 4px; border: 1px solid var(--line); border-radius: 4px; width: 100%; margin-bottom: 7px; }
+</style>
+</head>
+<body>
+
+<div class="guide">
+  <b>Agent drawer in BasicOps</b>
+  <span>clickable mockup</span>
+  <span class="steps">
+    <button data-scene="1">1 · Run a turn</button>
+    <button data-scene="2">2 · Leave mid-turn, come back</button>
+    <button data-scene="3">3 · Approve a write</button>
+    <button data-scene="4">4 · Lock to task</button>
+    <button data-scene="reset">Reset</button>
+  </span>
+  <span class="note">Nothing here is wired to a real agent. The drawer talks to a fake server that behaves like the real one.</span>
+</div>
+
+<div class="app">
+  <!-- ---------------- sidebar ---------------- -->
+  <div class="sidebar">
+    <div class="logo"><span class="mark">✓</span> BasicOps</div>
+    <div class="nav">
+      <a><span class="ic">⌂</span> Home <span class="badge">1</span></a>
+      <a><span class="ic">▣</span> Feed <span class="badge">1</span></a>
+      <a class="on"><span class="ic">☑</span> Tasks <span class="plus">+</span></a>
+      <a><span class="ic">▤</span> Projects <span class="plus">+</span></a>
+    </div>
+    <div class="nav projects">
+      <a><span class="star">★</span> Aperture Renewal</a>
+      <a><span class="star off">★</span> Lumi Agent Beta</a>
+      <a><span class="star off">★</span> Q2 Board Prep</a>
+      <a><span class="star off">★</span> Series B Launch</a>
+    </div>
+    <div class="nav bottom">
+      <a><span class="ic">▤</span> Notes</a>
+      <a><span class="ic">⌕</span> Search</a>
+      <a><span class="ic">⚙</span> Settings</a>
+    </div>
+  </div>
+
+  <!-- ---------------- main ---------------- -->
+  <div class="main">
+    <div class="topbar">
+      <h1>Tasks</h1><span class="dots">⋮</span>
+      <div class="right"><span class="qmark">?</span><span class="av" style="background:#8e6fb5">AM</span></div>
+    </div>
+    <div class="viewtabs">
+      <span class="on">List</span><span>Table</span><span>Board</span><span>Calendar</span><span>Time Tracking</span>
+      <div class="search">⌕ Search Tasks</div>
+    </div>
+    <div class="toolbar">
+      <button class="btn pri">⊕ Add Task</button>
+      <button class="btn">⛃ Filter</button>
+      <button class="btn">≡ Project</button>
+      <span class="toggle"><span class="sw"></span> Show Subtasks</span>
+    </div>
+
+    <div class="split">
+      <div class="tasklist" id="tasklist"></div>
+
+      <div class="details">
+        <div class="crumb">
+          Aperture Renewal
+          <span class="right"><span>August 18</span><span class="status" id="dstatus">Under Review</span><span>⋮</span></span>
+        </div>
+        <div class="ttitle"><span class="box doing"></span><h2 id="dtitle">Usage trend analysis (Q1 vs Q4)</h2></div>
+        <div class="trow2">Reviewers: <span class="av" style="background:#c0714f">MB</span></div>
+        <div class="trow2" id="ddesc">Add a task description…</div>
+        <div class="trow2"><span class="av" style="background:#4c7fb5">IR</span> Iris ⌄</div>
+        <div class="dtabs">
+          <span class="on">Discussions <span class="dot">•</span></span><span>Subtasks</span>
+          <span>Files <span class="dot">•</span></span><span>Notes</span><span>Followers</span><span>Time Tracking</span>
+        </div>
+        <div class="thread" id="thread"></div>
+        <div class="composer"><div class="fake">Discuss this task with the team …</div></div>
+      </div>
+
+      <!-- ---------------- the drawer ---------------- -->
+      <div class="drawer">
+        <div class="dhead">
+          <div class="line1">
+            <span class="dot" id="dot"></span>
+            <span class="title" id="dname">No task</span>
+            <span class="icon" title="Reset this task's session">⟳</span>
+          </div>
+          <div class="line2" id="dmeta"></div>
+        </div>
+        <div class="dbody" id="dbody"></div>
+        <div class="dfoot">
+          <textarea id="dinput" placeholder="Ask the agent to do something with this task…"></textarea>
+          <div class="dbar">
+            <label><input type="checkbox" id="dlock"> Lock to task</label>
+            <span class="sp"></span>
+            <button class="btn" id="dstop" disabled>Stop</button>
+            <button class="btn pri" id="dsend">Send</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="rail">
+        <span class="av" style="background:#4c7fb5">IR</span>
+        <span class="av" style="background:#c0714f">MB</span>
+        <span class="av" style="background:#6a8f5e">KA</span>
+        <span class="av" style="background:#b5844c">OL</span>
+        <span class="av" style="background:#8e6fb5">AM</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ============================================================================
+   The fake server.
+
+   This is deliberately shaped like the real bridge, because the shape is the
+   proposal: a turn belongs to the server, and the panel is a view of it. The
+   drawer below never keeps the truth. It attaches to a task, is handed
+   everything that task has said, and renders what arrives after that.
+   ========================================================================= */
+const server = {
+  tasks: {},
+  watchers: {},
+
+  task(id) {
+    if (!this.tasks[id]) this.tasks[id] = { said: [], typing: "", busy: false, run: null, context: null, unread: false };
+    return this.tasks[id];
+  },
+
+  /** A watcher is handed the whole transcript first, then the live events. */
+  attach(id, fn) {
+    const t = this.task(id);
+    t.unread = false;
+    (this.watchers[id] = this.watchers[id] || []).push(fn);
+    fn({ type: "sync", said: t.said.map(e => ({ ...e })), typing: t.typing, busy: t.busy, context: t.context });
+    paintList();
+    return () => { this.watchers[id] = (this.watchers[id] || []).filter(f => f !== fn); };
+  },
+
+  emit(id, ev) {
+    const t = this.task(id);
+    if (ev.type === "text") {
+      t.typing += ev.text;
+    } else {
+      if (t.typing.trim()) { t.said.push({ kind: "agent", text: t.typing }); t.typing = ""; }
+      if (ev.type === "tool") t.said.push({ kind: "tool", text: ev.line });
+      if (ev.type === "note") t.said.push({ kind: "note", text: ev.text });
+      if (ev.type === "ask") t.said.push({ ask: ev });
+      if (ev.type === "turn" && ev.state === "done") t.said.push({ kind: "done", cost: ev.cost });
+      if (ev.type === "turn" && ev.state === "stopped") t.said.push({ kind: "note", text: "Stopped." });
+    }
+    if (ev.type === "turn") t.busy = ev.state === "start";
+    const live = (this.watchers[id] || []).length > 0;
+    if (!live && ev.type !== "text") { t.unread = true; paintList(); }
+    (this.watchers[id] || []).forEach(fn => fn(ev));
+    if (ev.type === "turn") paintList();
+  },
+
+  say(id, text) { this.task(id).said.push({ kind: "you", text }); (this.watchers[id] || []).forEach(fn => fn({ type: "you", text })); },
+
+  /** Walk a scripted turn. It keeps running whether or not anyone is watching. */
+  run(id, steps) {
+    const t = this.task(id);
+    this.emit(id, { type: "turn", state: "start" });
+    let i = 0;
+    const next = () => {
+      if (!t.run) return;                       // stopped
+      if (i >= steps.length) { t.run = null; this.emit(id, { type: "turn", state: "done", cost: steps.cost || "$0.14" }); return; }
+      const s = steps[i++];
+      if (s.tool) { this.emit(id, { type: "tool", line: s.tool }); t.run = setTimeout(next, s.ms || 700); return; }
+      if (s.ask)  { this.emit(id, { type: "ask", id: "a" + Date.now(), name: s.ask, input: s.input }); t.run = "waiting"; t.resume = next; return; }
+      if (s.text) {                              // stream it a few characters at a time
+        let p = 0;
+        const tick = () => {
+          if (!t.run) return;
+          const n = Math.min(p + 3, s.text.length);
+          this.emit(id, { type: "text", text: s.text.slice(p, n) });
+          p = n;
+          t.run = p < s.text.length ? setTimeout(tick, 18) : setTimeout(next, 260);
+        };
+        tick();
+      }
+    };
+    t.run = setTimeout(next, 500);
+  },
+
+  answer(id, allow) {
+    const t = this.task(id);
+    this.emit(id, { type: "answered", allow });
+    if (!allow) { t.run = null; this.emit(id, { type: "note", text: "Denied. The turn stopped there." }); this.emit(id, { type: "turn", state: "stopped" }); return; }
+    const go = t.resume; t.resume = null; t.run = true; setTimeout(go, 400);
+  },
+
+  stop(id) {
+    const t = this.task(id);
+    if (typeof t.run === "number") clearTimeout(t.run);
+    t.run = null; t.resume = null;
+    this.emit(id, { type: "turn", state: "stopped" });
+  }
+};
+
+/* ============================================================================
+   The tasks, and what the agent does on each of them.
+   ========================================================================= */
+const TASKS = [
+  { id: "2221868", name: "Usage trend analysis (Q1 vs Q4)", state: "doing", who: "IR", colour: "#4c7fb5", due: "8/18", late: true, comments: 3, files: 1, sel: true },
+  { id: "2221870", name: "Pricing comparison vs renewal market", state: "", who: "KA", colour: "#6a8f5e", due: "8/26", comments: 3, files: 1 },
+  { id: "2221871", name: "Multi-year vs single-year tradeoff memo", state: "", who: "MB", colour: "#c0714f", due: "8/28", comments: 3, files: 1 },
+  { id: "2221873", name: "Sub-processor list update (PII routing)", state: "", who: "OL", colour: "#b5844c", due: "8/30", comments: 2 },
+  { id: "2221874", name: "Renewal call deck — draft v2", state: "", who: "AM", colour: "#8e6fb5", due: "8/26", comments: 3, files: 1 }
+];
+
+const SCRIPTS = {
+  "2221868": [
+    { tool: "mcp__basicops__get_task 2221868" },
+    { tool: "Read src/analytics/seat-usage.ts", ms: 900 },
+    { text: "I pulled the seat numbers for both quarters.\n\nSeat usage is up 27% Q1 to Q4, and almost all of it is Marketing: 42 of the 54 new seats. Product and Sales are flat.\n\nThe renewal angle is that they are already using more than they are paying for." },
+    { tool: "Grep \"seat_cap\" src/billing", ms: 800 },
+    { text: "\n\nWorth knowing before the QBR: the account is 12 seats over its contracted cap, and nobody has been billed for them. That is a conversation to have on purpose rather than by surprise." }
+  ],
+  "2221870": [
+    { tool: "mcp__basicops__list_tasks project=Aperture Renewal" },
+    { text: "Three competitors have published new list prices since this task was written. I can put the comparison together, but the numbers in the task description are from August and two of them have moved." }
+  ],
+  "2221871": [
+    { tool: "Read docs/renewal/tradeoff-memo.md", ms: 800 },
+    { text: "The memo is in good shape. One gap: it argues the multi-year case on price alone and never mentions the support tier, which is the part Olivia asked about on the call." }
+  ],
+  "2221873": [
+    { tool: "Read legal/sub-processors.md", ms: 700 },
+    { text: "The list is missing two processors that were added this quarter. I can add them, which means editing the file." },
+    { ask: "Edit", input: "legal/sub-processors.md\n\n+ | Fathom Analytics | Product analytics | EU (Frankfurt) |\n+ | Resend | Transactional email | US (Virginia) |" },
+    { tool: "Edit legal/sub-processors.md", ms: 700 },
+    { text: "\n\nAdded both, with their regions. The DPA page links to this file, so it picks the change up with no second edit." }
+  ],
+  "2221874": [
+    { tool: "Read decks/renewal-call-v2.md", ms: 800 },
+    { text: "Draft v2 reads well. Slide 4 still has the Q3 seat number in it, which contradicts the analysis on the usage task." }
+  ]
+};
+
+/* ============================================================================
+   The drawer.
+   ========================================================================= */
+const dbody = document.getElementById("dbody");
+const dname = document.getElementById("dname");
+const dmeta = document.getElementById("dmeta");
+const dot   = document.getElementById("dot");
+const dinput= document.getElementById("dinput");
+const dsend = document.getElementById("dsend");
+const dstop = document.getElementById("dstop");
+const dlock = document.getElementById("dlock");
+
+let current = null;     // the task the drawer is showing
+let detach = null;      // stops watching it
+let locked = false;
+let latest = null;      // what the app last said was open, while locked
+let typingRow = null, typingRaw = "";
+
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const scroll = () => { dbody.scrollTop = dbody.scrollHeight; };
+
+/** Markdown enough for a mockup: bold and inline code, and nothing else. */
+function rich(node, text) {
+  node.textContent = "";
+  const re = /(\*\*[^*]+\*\*)|(`[^`]+`)/g;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) node.append(text.slice(last, m.index));
+    if (m[1]) node.append(el("b", null, m[1].slice(2, -2)));
+    else node.append(el("code", null, m[2].slice(1, -1)));
+    last = re.lastIndex;
+  }
+  node.append(text.slice(last));
+}
+
+function drawRow(e) {
+  dbody.querySelector(".empty")?.remove();
+  if (e.ask) return drawAsk(e.ask);
+  if (e.kind === "done") return drawDone(e);
+  const cls = e.kind === "you" ? "row you" : e.kind === "agent" ? "row agent" : "row " + e.kind;
+  const n = el("div", cls);
+  if (e.kind === "agent") rich(n, e.text); else n.textContent = e.text;
+  dbody.append(n);
+  return n;
+}
+
+function drawDone(e) {
+  const wrap = el("div", "done");
+  const post = el("button", "linkbtn", "Post this to the task thread");
+  post.onclick = () => { postToThread(current); post.replaceWith(el("span", "cost", "Posted to the thread")); };
+  wrap.append(post, el("span", "cost", (e.cost || "") + " · 11s"));
+  dbody.append(wrap);
+}
+
+function drawAsk(ask) {
+  dbody.querySelector(".empty")?.remove();
+  const box = el("div", "ask");
+  const what = el("div", "what", "Allow " + ask.name + "?");
+  const pre = el("pre", null, ask.input);
+  const bar = el("div", "bar");
+  const yes = el("button", "btn pri", "Allow");
+  const no = el("button", "btn", "Deny");
+  const settle = (allow) => { what.textContent = (allow ? "Allowed " : "Denied ") + ask.name; bar.remove(); };
+  yes.onclick = () => { ask.answered = true; settle(true); server.answer(current, true); };
+  no.onclick  = () => { ask.answered = false; settle(false); server.answer(current, false); };
+  bar.append(yes, no);
+  box.append(what, pre, bar);
+  if (ask.answered != null) settle(ask.answered);
+  dbody.append(box);
+}
+
+/** The whole transcript, as the server has it. This replaces whatever was up. */
+function rebuild(said, typing, busy) {
+  dbody.replaceChildren();
+  typingRow = null; typingRaw = "";
+  said.forEach(drawRow);
+  if (typing) { typingRow = drawRow({ kind: "agent", text: typing }); typingRaw = typing; }
+  if (!said.length && !typing) dbody.append(el("div", "empty", "Nothing yet for this task."));
+  setBusy(busy);
+  scroll();
+}
+
+function setBusy(busy) {
+  dot.className = "dot " + (busy ? "busy" : "live");
+  dstop.disabled = !busy;
+  const t = server.task(current || "");
+  dsend.disabled = !current;
+}
+
+function onEvent(ev) {
+  if (ev.type === "sync") return rebuild(ev.said, ev.typing, ev.busy);
+  if (ev.type === "you")  { drawRow({ kind: "you", text: ev.text }); scroll(); return; }
+  if (ev.type === "text") {
+    if (!typingRow) { typingRow = drawRow({ kind: "agent", text: "" }); typingRaw = ""; }
+    typingRaw += ev.text;
+    typingRow.textContent = typingRaw;        // plain while it streams
+    scroll(); return;
+  }
+  // anything that is not text ends the streaming row
+  if (typingRow) { rich(typingRow, typingRaw); typingRow = null; typingRaw = ""; }
+  if (ev.type === "tool") drawRow({ kind: "tool", text: ev.line });
+  if (ev.type === "note") drawRow({ kind: "note", text: ev.text });
+  if (ev.type === "ask")  drawAsk(ev);
+  if (ev.type === "turn") { setBusy(ev.state === "start"); if (ev.state === "done") drawDone({ cost: ev.cost }); if (ev.state === "stopped") drawRow({ kind: "note", text: "Stopped." }); }
+  scroll();
+}
+
+/** The app's whole job: say which task is open. */
+function setTask(id) {
+  if (locked) { latest = id; paintHead(); return; }
+  attachTo(id);
+}
+
+function attachTo(id) {
+  if (detach) { detach(); detach = null; }
+  current = id;
+  typingRow = null; typingRaw = "";
+  dbody.replaceChildren();
+  paintHead();
+  if (!id) { dbody.append(el("div", "empty", "No task open.")); return; }
+  const t = server.task(id);
+  if (!t.context) { drawBind(id); setBusy(false); return; }
+  detach = server.attach(id, onEvent);
+}
+
+function paintHead() {
+  const task = TASKS.find(t => t.id === current);
+  dname.textContent = task ? task.name : "No task";
+  dmeta.replaceChildren();
+  if (!task) return;
+  dmeta.append(el("span", null, "#" + current));
+  const t = server.task(current);
+  if (t.context) {
+    const chip = el("span", "chip", t.context);
+    chip.title = "What this task's agent is working in";
+    dmeta.append(chip);
+  }
+  if (locked) {
+    const l = el("span", "chip locked", "locked");
+    l.title = latest && latest !== current ? "The app is on #" + latest : "Following this task only";
+    dmeta.append(l);
+  }
+}
+
+/** The product form of "bind a folder": pick what the agent works in. */
+function drawBind(id) {
+  const box = el("div", "bind");
+  box.append(el("div", "what", "This task has no working context yet. The agent can read the task either way; give it somewhere to work and it can change things."));
+  const sel = document.createElement("select");
+  ["basicops/web · main", "basicops/api · main", "Drive · Aperture Renewal", "BasicOps only (no files)"].forEach(o => sel.append(new Option(o, o)));
+  const row = el("div", "bar");
+  const go = el("button", "btn pri", "Use this");
+  const all = el("button", "btn", "Use for the whole project");
+  go.onclick = () => { server.task(id).context = sel.value; attachTo(id); };
+  all.onclick = () => { TASKS.forEach(t => { if (!server.task(t.id).context) server.task(t.id).context = sel.value; }); attachTo(id); };
+  row.append(go, all);
+  box.append(sel, row);
+  dbody.append(box);
+}
+
+dsend.onclick = () => {
+  const text = dinput.value.trim();
+  if (!text || !current) return;
+  dinput.value = "";
+  const t = server.task(current);
+  if (t.run) server.stop(current);
+  server.say(current, text);
+  server.run(current, SCRIPTS[current] || [{ text: "I had a look. Nothing stands out on this one." }]);
+};
+dinput.onkeydown = (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) dsend.click(); };
+dstop.onclick = () => server.stop(current);
+
+dlock.onchange = () => {
+  locked = dlock.checked;
+  if (!locked && latest && latest !== current) { const go = latest; latest = null; attachTo(go); }
+  paintHead();
+};
+
+/* ============================================================================
+   The app around it.
+   ========================================================================= */
+let open = TASKS[0].id;
+
+function paintList() {
+  const list = document.getElementById("tasklist");
+  list.replaceChildren();
+  const g = el("div", "group");
+  g.append(el("span", null, "⌄"), el("span", null, "Aperture Renewal"), el("span", "count", String(TASKS.length)));
+  list.append(g);
+  for (const t of TASKS) {
+    const st = server.tasks[t.id];
+    const row = el("div", "trow" + (t.id === open ? " on" : ""));
+    row.onclick = () => { open = t.id; paintList(); paintDetails(); setTask(t.id); };
+    row.append(el("span", "box " + (t.state || "")));
+    const av = el("span", "av", t.who); av.style.background = t.colour; row.append(av);
+    row.append(el("span", "name", t.name));
+    const meta = el("div", "meta");
+    if (st && st.busy) {
+      const w = el("span", "working"); w.append(el("span", "spin"), el("span", null, "agent")); meta.append(w);
+    } else if (st && st.unread) {
+      meta.append(el("span", "unread"));
+    }
+    if (t.comments) meta.append(el("span", null, "💬 " + t.comments));
+    if (t.files) meta.append(el("span", null, "📎 " + t.files));
+    meta.append(el("span", "pill" + (t.late ? " late" : ""), t.due));
+    row.append(meta);
+    list.append(row);
+  }
+}
+
+const THREAD = [
+  { who: "Iris", colour: "#4c7fb5", ini: "IR", agent: true, when: "Aug 25, 4:34 pm",
+    text: "Pulled the data — 27% increase in seat usage Q1 vs Q4, mostly driven by Marketing. Renewal angle: they're using more than they're paying for. Worth raising at QBR.",
+    seen: "Seen by Iris and Amanda" },
+  { who: "Mary Barry", colour: "#c0714f", ini: "MB", when: "Aug 25, 4:34 pm",
+    text: "Strong angle. @Iris — can you also pull the agent feature usage broken out? Want to know if Beta is actually moving the needle for them.",
+    seen: "Seen by Mary and Amanda" }
+];
+
+function paintDetails() {
+  const t = TASKS.find(x => x.id === open);
+  document.getElementById("dtitle").textContent = t.name;
+  const thread = document.getElementById("thread");
+  thread.replaceChildren();
+  const msgs = open === "2221868" ? THREAD : [{ who: "Amanda", colour: "#8e6fb5", ini: "AM", when: "Aug 22, 9:10 am", text: "Picking this one up this week.", seen: "Seen by Amanda" }];
+  msgs.concat(posted[open] || []).forEach(m => thread.append(drawMsg(m)));
+}
+
+function drawMsg(m) {
+  const box = el("div", "msg" + (m.fresh ? " fresh" : ""));
+  const av = el("span", "av"); av.textContent = m.ini; av.style.background = m.colour; av.style.width = "26px"; av.style.height = "26px";
+  const right = el("div");
+  const head = el("div");
+  head.append(el("span", "who", m.who));
+  if (m.agent) head.append(el("span", "agentbadge", "Agent"));
+  head.append(el("span", "when", m.when));
+  const p = el("p"); rich(p, m.text);
+  right.append(head, p, el("div", "seen", m.seen || "Seen by Amanda"));
+  box.append(av, right);
+  return box;
+}
+
+/** The drawer is private working space. This is how something leaves it. */
+const posted = {};
+function postToThread(id) {
+  const t = server.task(id);
+  const last = [...t.said].reverse().find(e => e.kind === "agent");
+  if (!last) return;
+  (posted[id] = posted[id] || []).push({
+    who: "Agent", colour: "#2c9ab7", ini: "AI", agent: true, when: "just now",
+    text: last.text.trim(), seen: "Seen by you", fresh: true
+  });
+  if (id === open) paintDetails();
+}
+
+/* ============================================================================
+   The guided scenes.
+   ========================================================================= */
+function reset() {
+  Object.values(server.tasks).forEach(t => { if (typeof t.run === "number") clearTimeout(t.run); });
+  server.tasks = {}; server.watchers = {};
+  Object.keys(posted).forEach(k => delete posted[k]);
+  locked = false; dlock.checked = false; latest = null;
+  open = TASKS[0].id;
+  TASKS.forEach(t => { server.task(t.id).context = "basicops/web · main"; });
+  paintList(); paintDetails(); attachTo(open);
+}
+
+const scenes = {
+  "1": () => {
+    reset();
+    dinput.value = "Where did the seat growth actually come from, and does it change the renewal number?";
+    setTimeout(() => dsend.click(), 300);
+  },
+  "2": () => {
+    reset();
+    dinput.value = "Where did the seat growth actually come from, and does it change the renewal number?";
+    setTimeout(() => dsend.click(), 300);
+    // walk away four seconds in, while it is still writing
+    setTimeout(() => { open = "2221871"; paintList(); paintDetails(); setTask("2221871"); }, 4200);
+    // and come back once it has finished without us
+    setTimeout(() => { open = "2221868"; paintList(); paintDetails(); setTask("2221868"); }, 12000);
+  },
+  "3": () => {
+    reset();
+    open = "2221873"; paintList(); paintDetails(); attachTo(open);
+    dinput.value = "Is the sub-processor list current? Fix it if it isn't.";
+    setTimeout(() => dsend.click(), 300);
+  },
+  "4": () => {
+    reset();
+    dinput.value = "Where did the seat growth actually come from, and does it change the renewal number?";
+    setTimeout(() => dsend.click(), 300);
+    setTimeout(() => { dlock.checked = true; dlock.onchange(); }, 2600);
+    setTimeout(() => { open = "2221874"; paintList(); paintDetails(); setTask("2221874"); }, 4200);
+  }
+};
+
+document.querySelectorAll(".guide button").forEach(b => {
+  b.onclick = () => (b.dataset.scene === "reset" ? reset() : scenes[b.dataset.scene]());
+});
+
+reset();
+</script>
+</body>
+</html>
