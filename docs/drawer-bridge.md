@@ -120,6 +120,30 @@ Finding the parent takes two routes, because neither covers everything:
 The API does not help here: `get_task` returns the project, not the parent
 task, so the parent can only be found from what is on screen.
 
+### The agent's own skills are inside the fence
+
+A turn gets the agent's skill plugins, so the Skill tool is offered and every
+skill's description is in the prompt. The bridge used to pass no plugin paths
+to `fenceRoots`, so opening one was then denied: the agent was told what it
+could do and refused when it tried.
+
+Plugin skills are usually symlinks, often a chain of them, ending in an
+Obsidian vault:
+
+    plugins/roy-claude/skills/pinpoint
+      → ~/.claude/skills/pinpoint
+        → ~/Obsidian/…/75 Skills/pinpoint
+
+`fenceRoots` resolves each one, so linking a skill into the agent's plugin
+grants exactly that skill's folder. Nothing else in the vault opens up, which
+makes a symlink the way to give an agent one skill rather than a whole vault.
+
+One rough edge: a Bash command naming a path that contains a space is cut at
+the space before the check, so `…/75 Skills/pinpoint` is read as `…/75` and
+refused. Reaching the same folder through its `~/.claude/skills/<name>` link
+has no space in it and works. The failure is a refusal rather than a hole, so
+it stays until the shell path matching is worth rewriting.
+
 ### An allowed folder carries its notes
 
 Claude Code does not keep a project's memory in the project. It lives in

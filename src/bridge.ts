@@ -573,7 +573,13 @@ export async function startBridge(): Promise<number> {
 
     let streamed = false; // did this assistant message arrive as deltas?
     const dirs = fenceDirs();
-    const roots = fenceRoots(dirs.length ? [...dirs, bound.workdir] : [bound.workdir], []);
+    // The agent's skill plugins, same as the listener passes. Without them a
+    // turn is handed its own skills and then refused when it opens one: the
+    // Skill tool is offered, the description is in the prompt, and reading the
+    // SKILL.md is denied. Plugin skills are usually symlinks into a vault, and
+    // fenceRoots resolves each one, so this allows exactly the linked skill
+    // folders and nothing else around them.
+    const roots = fenceRoots(dirs.length ? [...dirs, bound.workdir] : [bound.workdir], (caps?.plugins ?? []).map((pl) => pl.path));
     const fence = fenceHook(bound.workdir, roots, dirs.length ? [...dirs, bound.workdir] : [bound.workdir]);
 
     // Writing as the operator in BasicOps only after the server proves which
