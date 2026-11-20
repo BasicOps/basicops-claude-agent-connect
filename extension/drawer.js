@@ -99,6 +99,14 @@ button:disabled { opacity: .5; cursor: default; }
   border-radius: 50%; background: var(--bg); color: var(--muted);
   font: 12px/16px ui-sans-serif, sans-serif; text-align: center;
 }
+.row .md-img { max-width: 100%; border: 1px solid var(--line); border-radius: 8px; display: block; margin: 8px 0; }
+/* A link to a review or a campaign, shown as what it is. */
+.card { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; margin: 6px 0 10px; text-decoration: none; color: inherit; }
+.card:hover { background: var(--card); }
+.card img { width: 64px; height: 64px; object-fit: cover; border-radius: 6px; flex: none; }
+.card .t { font-weight: 600; font-size: 13px; }
+.card .d, .card .h { color: var(--muted); font-size: 12px; }
+.card .h { margin-top: 2px; }
 .row .shots { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 6px; }
 .row .shots img { max-width: 160px; max-height: 160px; border: 1px solid var(--line); border-radius: 7px; display: block; }
 .d.over .foot { outline: 2px dashed var(--accent); outline-offset: -4px; }
@@ -114,7 +122,7 @@ button:disabled { opacity: .5; cursor: default; }
  */
 // The href allows balanced parens, because plenty of real URLs carry them and
 // stopping at the first `)` turns the rest of the line into literal brackets.
-const MD_INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\n]+\*)|(\[[^\]]*\]\((?:[^()\s]|\([^()\s]*\))+\))/g;
+const MD_INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\n]+\*)|(!?\[[^\]]*\]\((?:[^()\s]|\([^()\s]*\))+\))/g;
 
 function mdInline(text, into) {
   let at = 0;
@@ -130,17 +138,30 @@ function mdInline(text, into) {
     else if (t.startsWith("**")) into.append(mdInline(t.slice(2, -2), el("strong")));
     else if (t.startsWith("*")) into.append(mdInline(t.slice(1, -1), el("em")));
     else {
-      const cut = t.indexOf("](");
-      const label = t.slice(1, cut);
-      const href = t.slice(cut + 2, -1);
+      const image = t.startsWith("!");
+      const body = image ? t.slice(1) : t;
+      const cut = body.indexOf("](");
+      const label = body.slice(1, cut);
+      const href = body.slice(cut + 2, -1);
       // Anything but http(s) stays text: no javascript:, no data:.
-      if (/^https?:\/\//i.test(href)) {
+      if (!/^https?:\/\//i.test(href)) into.append(t);
+      else if (image) {
+        // The agent's own way to show you something: a chart it rendered, an
+        // avatar, a screenshot of what it built. Before this the `!` fell
+        // through and you got a link to click instead of the picture.
+        const img = el("img", "md-img");
+        img.src = href;
+        img.alt = label;
+        img.loading = "lazy";
+        img.referrerPolicy = "no-referrer";
+        into.append(img);
+      } else {
         const a = mdInline(label, el("a"));
         a.href = href;
         a.target = "_blank";
         a.rel = "noreferrer noopener";
         into.append(a);
-      } else into.append(t);
+      }
     }
     at = m.index + t.length;
   }
@@ -384,9 +405,75 @@ export function mountDrawer({ bridge = "http://127.0.0.1:4710", token, task, mou
     // A reply still streaming arrives empty here and settles below.
     if (kind === "" && text) n.append(md(text));
     body.append(n);
+    if (kind === "" && text) addCards(n);
     if (remember) log().push({ kind, text });
     scroll();
     return n;
+  }
+
+  /**
+   * Turn a review or campaign link into a card showing what it is.
+   *
+   * A share link is forty characters of token: on its own it says nothing
+   * about which review it opens, and the agent posts several in a row. The
+   * bridge reads the page's Open Graph tags, because the panel can't read
+   * another origin itself, and only for the two hosts it knows.
+   *
+   * Everything here is best effort and nothing waits on it: the card appears
+   * under the row when the answer arrives, and if it never does the link is
+   * still a link.
+   */
+  const CARD_HOSTS = ["pinpoint.marinegrade.io", "socialpreviews.marinegrade.io"];
+  const cards = new Map(); // href -> the fetch, so a repeated link is fetched once
+
+  function cardFor(href) {
+    if (!cards.has(href)) {
+      cards.set(
+        href,
+        fetch(`${bridge}/preview?url=${encodeURIComponent(href)}&t=${encodeURIComponent(auth)}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null),
+      );
+    }
+    return cards.get(href);
+  }
+
+  async function addCards(node) {
+    const links = [...node.querySelectorAll("a[href]")].filter((a) => {
+      try {
+        return CARD_HOSTS.includes(new URL(a.href).hostname);
+      } catch {
+        return false;
+      }
+    });
+    const seen = new Set();
+    for (const a of links) {
+      if (seen.has(a.href)) continue;
+      seen.add(a.href);
+      const got = await cardFor(a.href);
+      if (!got || (!got.title && !got.image)) continue;
+      // The row may have been replaced by a later render, or the task switched.
+      if (!node.isConnected) return;
+      const card = el("a", "card");
+      card.href = a.href;
+      card.target = "_blank";
+      card.rel = "noreferrer noopener";
+      if (got.image) {
+        const thumb = el("img");
+        thumb.src = got.image;
+        thumb.alt = "";
+        thumb.loading = "lazy";
+        thumb.referrerPolicy = "no-referrer";
+        card.append(thumb);
+      }
+      const text = el("div");
+      if (got.title) text.append(el("div", "t", got.title));
+      if (got.description) text.append(el("div", "d", got.description));
+      text.append(el("div", "h", new URL(a.href).hostname));
+      card.append(text);
+      node.after(card);
+      scroll();
+    }
   }
 
   function askCard(ev, remember = true) {
@@ -628,7 +715,11 @@ export function mountDrawer({ bridge = "http://127.0.0.1:4710", token, task, mou
 
   /** The streamed reply is done: render its markdown in place. */
   function settle() {
-    if (typing && typingRaw.trim()) typing.replaceChildren(md(typingRaw));
+    if (typing && typingRaw.trim()) {
+      typing.replaceChildren(md(typingRaw));
+      // Only now: mid-stream the text is half a link as often as not.
+      addCards(typing);
+    }
     typing = null;
     typingRaw = "";
   }

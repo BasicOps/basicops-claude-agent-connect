@@ -338,6 +338,31 @@ the interrupt in about a second.
 The Stop button is still there for stopping without saying anything, and is
 enabled only while a turn is running.
 
+### Showing you an image, and what a link is
+
+Images go both ways now. `![alt](https://…)` in a reply renders as the image,
+so the agent can show you the thing rather than link to it. Before, the `!`
+fell through and you got a link to click.
+
+A link to `pinpoint.marinegrade.io` or `socialpreviews.marinegrade.io` also
+gets a card under the reply: title, description and thumbnail. A share link is
+forty characters of token and the agent posts several in a row, so without this
+you cannot tell which review is which without opening all of them.
+
+The panel cannot read those pages itself, since the browser blocks a
+cross-origin read, so `GET /preview?url=` does it. That makes the bridge fetch
+a URL chosen by someone else, which is why the host list is exactly two
+entries, hard-coded: no wildcards, no "any https", and `redirect: "manual"` so
+a redirect cannot walk off the list. It reads at most 512KB and caches what it
+finds.
+
+Worth knowing if you are debugging it: both sites are Next.js apps that stream
+their metadata into the body, so stopping the read at `</head>` finds nothing.
+It reads until the tags appear or the cap does.
+
+Neither site sets `og:image` yet, so cards show title and description and no
+thumbnail. The thumbnail appears on its own once they do.
+
 ### Pasting a screenshot
 
 Paste an image into the box, or drop one on the drawer. It appears as a

@@ -169,6 +169,80 @@ function loadConfig(): BridgeConfig {
   return cfg;
 }
 
+/**
+ * Hosts whose links the drawer may show a card for.
+ *
+ * The drawer can't read these pages itself: the browser blocks a cross-origin
+ * read, so the fetch happens here. That makes this an endpoint that fetches a
+ * URL someone else chose, which is worth keeping on a short leash. A fixed
+ * list of two is the leash: no wildcards, no "any https", no redirect off the
+ * list, so this can't be pointed at a router, a cloud metadata endpoint or
+ * anything else on the machine's network.
+ */
+const PREVIEW_HOSTS = new Set(["pinpoint.marinegrade.io", "socialpreviews.marinegrade.io"]);
+const PREVIEW_BYTES = 512_000; // enough for any <head>
+const previews = new Map<string, { title: string; description: string; image: string }>();
+
+/** One Open Graph value, from the HTML of a page's head. */
+function og(html: string, prop: string): string {
+  const re = new RegExp(`<meta[^>]+(?:property|name)=["']${prop}["'][^>]*>`, "i");
+  const tag = re.exec(html)?.[0];
+  const value = tag && /content=["']([^"']*)["']/i.exec(tag)?.[1];
+  if (!value) return "";
+  // The content is page-authored text on its way to a panel. The drawer builds
+  // nodes rather than HTML so it cannot become markup, but it can still be a
+  // mile long, and these are meant to be one line each.
+  const text = value.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+  return text.length > 300 ? text.slice(0, 300) + "…" : text;
+}
+
+/** Title, description and image for a link, for the card the drawer draws. */
+async function preview(target: string): Promise<{ title: string; description: string; image: string }> {
+  let link: URL;
+  try {
+    link = new URL(target);
+  } catch {
+    throw new Error("not a URL");
+  }
+  if (link.protocol !== "https:" || !PREVIEW_HOSTS.has(link.hostname)) {
+    throw new Error(`${link.hostname || target} is not a host the drawer previews`);
+  }
+  const hit = previews.get(link.href);
+  if (hit) return hit;
+
+  const res = await fetch(link.href, {
+    redirect: "manual", // a redirect could leave the list; let it 404 instead
+    signal: AbortSignal.timeout(8000),
+    headers: { "User-Agent": "BasicOpsDrawer/0.1", Accept: "text/html" },
+  });
+  if (!res.ok || !(res.headers.get("content-type") ?? "").includes("text/html")) {
+    throw new Error(`that link answered ${res.status}`);
+  }
+  // Read until the tags turn up or the cap does. Stopping at `</head>` would
+  // be the obvious thing and is wrong: these pages are Next.js apps that
+  // stream their metadata into the body, so the head holds stylesheets and
+  // the og tags arrive later.
+  const reader = res.body?.getReader();
+  let html = "";
+  while (reader && html.length < PREVIEW_BYTES) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    html += Buffer.from(value).toString("utf8");
+    if (/og:title/i.test(html) && /og:image/i.test(html)) break;
+  }
+  reader?.cancel().catch(() => {});
+
+  const image = og(html, "og:image");
+  const card = {
+    title: og(html, "og:title"),
+    description: og(html, "og:description"),
+    // Only an https image, so the panel can't be made to fetch something odd.
+    image: /^https:\/\//i.test(image) ? image : "",
+  };
+  if (card.title || card.description || card.image) previews.set(link.href, card);
+  return card;
+}
+
 /** A pasted image: base64, already a type the model accepts. */
 type Shot = { media_type: string; data: string };
 
@@ -825,6 +899,15 @@ export async function startBridge(): Promise<number> {
       if (url.pathname === "/history") {
         if (!task) return json(400, { error: "task is required" });
         return json(200, { task, said: said(task) });
+      }
+
+      if (url.pathname === "/preview") {
+        const target = String(url.searchParams.get("url") ?? "");
+        try {
+          return json(200, await preview(target));
+        } catch (e: any) {
+          return json(400, { error: e.message });
+        }
       }
       return json(404, { error: "not found" });
     }
