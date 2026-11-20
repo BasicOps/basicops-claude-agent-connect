@@ -157,7 +157,17 @@
   .dhead .dot.live { background: var(--ok); }
   .dhead .dot.busy { background: var(--teal); animation: pulse 1s infinite; }
   @keyframes pulse { 50% { opacity: .3; } }
-  .dhead .icon { margin-left: auto; color: var(--mute); cursor: pointer; }
+  .dhead .icon { color: var(--mute); cursor: pointer; padding: 0 2px; }
+  .dhead .icon.first { margin-left: auto; }
+  .dhead .icon:hover { color: var(--ink); }
+
+  /* The button the drawer opens from, in the task header */
+  .agentbtn { position: relative; }
+  .agentbtn.on { background: #eaf6f9; border-color: var(--teal); color: var(--teal-dk); font-weight: 600; }
+  .agentbtn .nudge { width: 7px; height: 7px; border-radius: 50%; background: var(--teal); display: none; }
+  .agentbtn .nudge.show { display: inline-block; }
+  .agentbtn .spin { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--teal); border-top-color: transparent; animation: spin .8s linear infinite; display: none; }
+  .agentbtn .spin.show { display: inline-block; }
   .dhead .line2 { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--mute); font-size: 11.5px; flex-wrap: wrap; }
   .chip { border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; background: #fff; cursor: pointer; }
   .chip:hover { border-color: var(--teal); color: var(--teal-dk); }
@@ -206,6 +216,7 @@
     <button data-scene="2">2 · Leave mid-turn, come back</button>
     <button data-scene="3">3 · Approve a write</button>
     <button data-scene="4">4 · Lock to task</button>
+    <button data-scene="5">5 · Close it mid-turn</button>
     <button data-scene="reset">Reset</button>
   </span>
   <span class="note">Nothing here is wired to a real agent. The drawer talks to a fake server that behaves like the real one.</span>
@@ -257,7 +268,13 @@
       <div class="details">
         <div class="crumb">
           Aperture Renewal
-          <span class="right"><span>August 18</span><span class="status" id="dstatus">Under Review</span><span>⋮</span></span>
+          <span class="right">
+            <span>August 18</span><span class="status" id="dstatus">Under Review</span>
+            <button class="btn agentbtn" id="agentbtn" title="The agent working on this task">
+              <span class="spin" id="agentspin"></span><span class="nudge" id="agentdot"></span> Agent
+            </button>
+            <span>⋮</span>
+          </span>
         </div>
         <div class="ttitle"><span class="box doing"></span><h2 id="dtitle">Usage trend analysis (Q1 vs Q4)</h2></div>
         <div class="trow2">Reviewers: <span class="av" style="background:#c0714f">MB</span></div>
@@ -277,7 +294,8 @@
           <div class="line1">
             <span class="dot" id="dot"></span>
             <span class="title" id="dname">No task</span>
-            <span class="icon" title="Reset this task's session">⟳</span>
+            <span class="icon first" title="Reset this task's session">⟳</span>
+            <span class="icon" id="dclose" title="Close the drawer. The turn keeps running.">✕</span>
           </div>
           <div class="line2" id="dmeta"></div>
         </div>
@@ -445,7 +463,12 @@ const dinput= document.getElementById("dinput");
 const dsend = document.getElementById("dsend");
 const dstop = document.getElementById("dstop");
 const dlock = document.getElementById("dlock");
+const drawerEl  = document.querySelector(".drawer");
+const agentBtn  = document.getElementById("agentbtn");
+const agentDot  = document.getElementById("agentdot");
+const agentSpin = document.getElementById("agentspin");
 
+let drawerOpen = true;  // a view decision, never a turn decision
 let current = null;     // the task the drawer is showing
 let detach = null;      // stops watching it
 let locked = false;
@@ -544,8 +567,39 @@ function onEvent(ev) {
 /** The app's whole job: say which task is open. */
 function setTask(id) {
   if (locked) { latest = id; paintHead(); return; }
+  if (!drawerOpen) { current = id; paintButton(); return; }
   attachTo(id);
 }
+
+/**
+ * Opening and closing the drawer.
+ *
+ * Closing lets go of the stream and leaves the turn running, because the turn
+ * belongs to the server. Opening attaches again and is handed everything that
+ * happened while it was shut, by the same sync that covers browsing away.
+ *
+ * So the only thing closing it costs you is the view, and the task list keeps
+ * showing that the agent is working. Without that indicator, shutting the
+ * drawer would mean work happening with no sign of it anywhere.
+ */
+function setDrawerOpen(v) {
+  drawerOpen = v;
+  drawerEl.style.display = v ? "flex" : "none";
+  if (v) attachTo(locked ? current : open);
+  else if (detach) { detach(); detach = null; }
+  paintButton();
+}
+
+function paintButton() {
+  const t = server.tasks[open];
+  agentBtn.classList.toggle("on", drawerOpen);
+  agentSpin.classList.toggle("show", !!(t && t.busy));
+  // While it works the spinner says so. The dot means finished and unseen.
+  agentDot.classList.toggle("show", !!(t && t.unread && !t.busy && !drawerOpen));
+}
+
+agentBtn.onclick = () => setDrawerOpen(!drawerOpen);
+document.getElementById("dclose").onclick = () => setDrawerOpen(false);
 
 function attachTo(id) {
   if (detach) { detach(); detach = null; }
@@ -642,6 +696,7 @@ function paintList() {
     row.append(meta);
     list.append(row);
   }
+  paintButton();
 }
 
 const THREAD = [
@@ -697,6 +752,7 @@ function reset() {
   server.tasks = {}; server.watchers = {};
   Object.keys(posted).forEach(k => delete posted[k]);
   locked = false; dlock.checked = false; latest = null;
+  drawerOpen = true; drawerEl.style.display = "flex";
   open = TASKS[0].id;
   TASKS.forEach(t => { server.task(t.id).context = "basicops/web · main"; });
   paintList(); paintDetails(); attachTo(open);
@@ -729,6 +785,15 @@ const scenes = {
     setTimeout(() => dsend.click(), 300);
     setTimeout(() => { dlock.checked = true; dlock.onchange(); }, 2600);
     setTimeout(() => { open = "2221874"; paintList(); paintDetails(); setTask("2221874"); }, 4200);
+  },
+  "5": () => {
+    reset();
+    dinput.value = "Where did the seat growth actually come from, and does it change the renewal number?";
+    setTimeout(() => dsend.click(), 300);
+    // shut the drawer while it works: the Agent button keeps spinning
+    setTimeout(() => setDrawerOpen(false), 3400);
+    // open it again once it has finished without us
+    setTimeout(() => setDrawerOpen(true), 12000);
   }
 };
 

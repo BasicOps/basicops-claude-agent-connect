@@ -65,9 +65,22 @@ Two things make a closed drawer safe rather than alarming:
 Without the first of those, closing the drawer means work happening with no
 sign of it anywhere in the product, which is how people learn not to trust it.
 
-**Known gap:** the mockup draws the drawer permanently docked and has neither
-control. It shows the working indicator, which is the harder half, but the
-button and the `×` are not in it yet.
+The button carries two different signals and they should not be the same one:
+
+| On the Agent button | Means |
+|---|---|
+| Spinner | A turn is running right now |
+| Dot | It finished while you were not looking |
+| Neither | Nothing has happened since you last read it |
+
+A dot while the spinner is turning would be noise, since the spinner already
+says there is something to come. The dot is only worth drawing once the turn
+is over and nobody has read it.
+
+Scene 5 of the mockup runs this end to end: close the drawer four seconds into
+a turn, watch the button and the task list keep reporting it, and open it again
+once it has finished. Closing detaches the stream, which is what makes
+reopening a plain sync rather than a special case.
 
 ---
 
