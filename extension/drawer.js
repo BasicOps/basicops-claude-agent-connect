@@ -121,16 +121,21 @@ function mdInline(text, into) {
   for (const m of text.matchAll(MD_INLINE)) {
     if (m.index > at) into.append(text.slice(at, m.index));
     const t = m[0];
+    // Code is literal all the way down; emphasis is not. A bold run holding a
+    // link used to be dropped in as plain text, so a bolded task link showed
+    // its whole `[01](https://…)` instead of a link, which is most of what the
+    // agent writes when it lists tasks. Recursion is bounded: neither `**…**`
+    // nor `*…*` can contain another asterisk.
     if (t.startsWith("`")) into.append(el("code", null, t.slice(1, -1)));
-    else if (t.startsWith("**")) into.append(el("strong", null, t.slice(2, -2)));
-    else if (t.startsWith("*")) into.append(el("em", null, t.slice(1, -1)));
+    else if (t.startsWith("**")) into.append(mdInline(t.slice(2, -2), el("strong")));
+    else if (t.startsWith("*")) into.append(mdInline(t.slice(1, -1), el("em")));
     else {
       const cut = t.indexOf("](");
       const label = t.slice(1, cut);
       const href = t.slice(cut + 2, -1);
       // Anything but http(s) stays text: no javascript:, no data:.
       if (/^https?:\/\//i.test(href)) {
-        const a = el("a", null, label);
+        const a = mdInline(label, el("a"));
         a.href = href;
         a.target = "_blank";
         a.rel = "noreferrer noopener";
