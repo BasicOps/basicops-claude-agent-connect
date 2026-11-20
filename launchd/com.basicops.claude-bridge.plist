@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The drawer bridge, kept running.
+
+  Started by hand it dies with whatever terminal or session started it, and the
+  panel then says "the bridge isn't answering" with no clue why. RunAtLoad
+  brings it up at login, KeepAlive brings it back if it ever stops.
+
+  It runs the TypeScript directly through tsx rather than dist/, unlike the
+  agent jobs beside it. The bridge is still being changed daily, and a built
+  copy means every change needs a rebuild before it takes: a fix that appears
+  not to work is worse than a second of startup.
+
+  The agent's own environment is not sourced here. The bridge reads
+  ~/.config/basicops-agent/<agent>.env itself, so the keys stay out of this file.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.basicops.claude-bridge</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/node</string>
+    <string>/Users/jtoberbauer/src/basicops-agent-connect/node_modules/tsx/dist/cli.mjs</string>
+    <string>src/bridge-bin.ts</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key><string>/Users/jtoberbauer</string>
+    <key>PATH</key><string>/opt/homebrew/bin:/Users/jtoberbauer/.local/bin:/Applications/Tailscale.app/Contents/MacOS:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin</string>
+  </dict>
+  <key>WorkingDirectory</key><string>/Users/jtoberbauer/src/basicops-agent-connect</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardOutPath</key><string>/Users/jtoberbauer/Library/Logs/basicops-claude-bridge.log</string>
+  <key>StandardErrorPath</key><string>/Users/jtoberbauer/Library/Logs/basicops-claude-bridge.log</string>
+</dict>
+</plist>

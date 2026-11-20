@@ -19,6 +19,31 @@ npm run bridge
 First run writes `~/.config/basicops-agent/bridge.json` with a generated token
 and prints the panel URL. Open it, paste a task id and a folder, and talk.
 
+### Keeping it running
+
+Started by hand, the bridge dies with the terminal or session that started it,
+and the panel then says it isn't answering. That happened three times in a day,
+each time looking like a broken extension. `launchd/com.basicops.claude-bridge.plist`
+is the fix:
+
+```bash
+cp launchd/com.basicops.claude-bridge.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.basicops.claude-bridge.plist
+```
+
+`RunAtLoad` starts it at login, `KeepAlive` restarts it if it stops. The log is
+`~/Library/Logs/basicops-claude-bridge.log`, which survives a reboot, unlike the
+scratch folder it used to write to.
+
+It runs the TypeScript through tsx rather than `dist/`, unlike the agent jobs
+beside it: the bridge changes daily, and a built copy means a fix silently not
+taking until someone remembers to rebuild.
+
+To stop it, or to go back to running it by hand:
+
+```bash
+launchctl bootout gui/$(id -u)/com.basicops.claude-bridge
+```
+
 `bridge.json`:
 
 | Key | Meaning |
