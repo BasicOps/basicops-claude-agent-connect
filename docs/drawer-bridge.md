@@ -219,9 +219,10 @@ The panel keeps a task's turns in memory. The session behind them outlives the
 panel, so reloading the extension, closing the panel or restarting Chrome used
 to leave the agent answering "as I said in my last reply" above a blank drawer.
 
-The bridge now records what the drawer showed, in `bridge.transcripts.json`,
-and serves it from `GET /history?task=&t=`. The panel asks for it only when it
-has nothing of its own, so a live conversation is never redrawn from disk.
+The bridge now records what the drawer showed, in `bridge.transcripts.json`.
+It is also readable on its own at `GET /history?task=&t=`, but the panel does
+not ask: the record arrives down the event stream instead, as the first event
+on every connection (see below).
 
 It holds the last 200 entries per task: your messages, the agent's replies,
 tool lines and notes. Not tool results, not the system prompt, not thinking.
@@ -233,6 +234,33 @@ see, and leaving it on screen would be the same lie in reverse.
 
 The durable record still belongs in the task thread. This is so the panel and
 the agent agree about what was said.
+
+### Walking away mid-turn
+
+The turn belongs to the bridge, not to the panel. Moving to another task in
+BasicOps drops the panel's stream, and the agent keeps working regardless, so
+whatever the panel is holding in memory stopped being true the moment it left.
+It used to show you that stale copy on your way back: a reply cut off halfway,
+or nothing at all where the answer should be.
+
+Every connection to `/events` now opens with a `sync` event carrying the
+task's whole scrollback, plus `typing`, the reply being written at this second
+and not yet flushed to the scrollback. The panel draws from that and throws
+away what it had.
+
+Sending it down the stream rather than fetching it is the point. A separate
+request leaves a gap between reading the past and hearing the present, and
+anything the agent says inside that gap is lost from the screen for good.
+Arriving ahead of the live events on the same connection, there is no gap.
+
+`typing` becomes the row the next deltas are typed into, so a reply you
+rejoined halfway reads as one reply rather than restarting from the middle.
+The panel still paints its own memory first, to avoid a blank flash, and the
+`sync` replaces it a moment later.
+
+Verified live, both ways round: left a turn after 975 characters and came back
+to 1831 that continue it exactly, and left another until it had finished and
+came back to the whole 7202-character reply.
 
 ### How a turn reads
 

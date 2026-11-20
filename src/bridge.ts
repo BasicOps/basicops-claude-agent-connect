@@ -859,6 +859,20 @@ export async function startBridge(): Promise<number> {
       if (!task) return json(400, { error: "task is required" });
       res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
       res.write(`retry: 2000\n\n`);
+      /**
+       * The first thing a watcher gets is everything the task has said.
+       *
+       * The panel drops its stream when you move to another task, and the turn
+       * carries on without it, so what it holds in memory is only true up to
+       * the moment it left. Sending the scrollback down the same connection,
+       * ahead of the live events, is what makes coming back safe: there is no
+       * window between reading the past and hearing the present.
+       *
+       * `typing` is the reply being written right now, which has not been
+       * flushed to the scrollback yet. Without it a reply rejoined halfway
+       * would be missing its opening.
+       */
+      res.write(`data: ${JSON.stringify({ type: "sync", said: said(task), typing: typed.get(task) ?? "" })}\n\n`);
       const set = clients.get(task) ?? new Set();
       set.add(res);
       clients.set(task, set);

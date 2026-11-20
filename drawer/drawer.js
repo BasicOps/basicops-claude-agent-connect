@@ -727,15 +727,17 @@ export function mountDrawer({ bridge = "http://127.0.0.1:4710", token, task, mou
   function open() {
     stream?.close();
     stream = new EventSource(`${bridge}/events?task=${encodeURIComponent(current)}&t=${encodeURIComponent(auth)}`);
-    // Every (re)connect re-reads state, so a turn that finished or a prompt
-    // raised while the stream was down isn't missed.
-    stream.onopen = () => refresh();
     stream.onerror = () => {
       dot.className = "dot";
     };
     stream.onmessage = (e) => {
       const ev = JSON.parse(e.data);
-      if (ev.type === "text") {
+      if (ev.type === "sync") {
+        rebuild(ev.said ?? [], ev.typing ?? "");
+        // After the rebuild, never before: refresh re-raises a pending prompt
+        // only when the transcript doesn't already hold it.
+        refresh();
+      } else if (ev.type === "text") {
         if (!typing) {
           typing = row("", "");
           typingRaw = "";
@@ -874,34 +876,46 @@ export function mountDrawer({ bridge = "http://127.0.0.1:4710", token, task, mou
   }
 
   /**
-   * Put the task's conversation back on screen.
+   * Put back what this page has already shown for the task, straight away.
    *
-   * What this page has shown is in memory. What it showed before a reload is
-   * not, and the agent's session outlives the panel, so it answers "as I said
-   * in my last reply" over a blank drawer. The bridge keeps the scrollback,
-   * and it is only asked when this page has nothing of its own.
+   * This is only so the panel isn't blank for the moment it takes the stream
+   * to open. It is not the record: the bridge's `sync` arrives a moment later
+   * and replaces it, because the turn goes on while the panel is elsewhere
+   * and whatever is in memory stopped being true when you left.
    */
-  async function replay(id) {
-    const mine = history.get(id) ?? [];
-    for (const e of mine) {
+  function replay(id) {
+    for (const e of history.get(id) ?? []) {
       if (e.ask) askCard(e.ask, false);
       else row(e.kind, e.text, false);
     }
-    if (mine.length) return;
+  }
 
-    let said = [];
-    try {
-      const res = await fetch(`${bridge}/history?task=${encodeURIComponent(id)}&t=${encodeURIComponent(auth)}`);
-      said = (await res.json()).said ?? [];
-    } catch {
-      // No history is not an error worth a red line: the drawer still works.
-    }
-    // The task may have been switched away from while that was in flight, and
-    // a turn may have started and drawn into the body.
-    if (id !== current || (history.get(id) ?? []).length) return;
-    history.set(id, said.slice());
+  /**
+   * Draw the task's transcript as the bridge has it.
+   *
+   * `typing` is a reply still being written. It becomes the row the next
+   * deltas are typed into, so a turn rejoined halfway reads as one reply
+   * rather than starting again from the middle.
+   */
+  function rebuild(said, typing) {
+    body.replaceChildren();
+    root.querySelector(".bindrow")?.remove();
+    history.set(current, said.map((e) => ({ ...e })));
     for (const e of said) row(e.kind, e.text, false);
-    if (!said.length) body.append(el("div", "empty", "Nothing yet for this task."));
+    typingRow(typing);
+    if (!said.length && !typing) body.append(el("div", "empty", "Nothing yet for this task."));
+  }
+
+  /** Start (or restart) the row the agent is typing into, holding `text`. */
+  function typingRow(text) {
+    typing = null;
+    typingRaw = "";
+    if (!text) return;
+    typing = row("", "");
+    typingRaw = text;
+    typing.textContent = text;
+    const entries = log();
+    entries[entries.length - 1].text = text;
   }
 
   /**
