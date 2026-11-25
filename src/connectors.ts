@@ -74,12 +74,37 @@ export type TurnConnectors = {
   prompt: string;
   /** Tool names that count as "drafted something to send" (arms the approval step). */
   draftTools: string[];
+  /** True when this tool call drafted something to send (also covers drafts made through a gateway). */
+  isDraftCall: (tool: string, input: unknown) => boolean;
   hook: HookCallback;
 };
 
+/**
+ * A gateway connector exposes many services behind tool_list / tool_schema /
+ * tool_invoke, so allowing the connector alone would allow every service. List
+ * it as "Name: service1, service2" (e.g. "MarineGrade MCP: gmail-basicops") and
+ * the hook only lets calls through whose `server` argument is on that list.
+ */
+const GATEWAY_TOOLS = ["tool_list", "tool_schema", "tool_invoke"];
+type Gateway = { name: string; services: string[] };
+function parseConnector(entry: string): { name: string; gateway?: Gateway } {
+  const i = entry.indexOf(":");
+  if (i < 0) return { name: entry.trim() };
+  const name = entry.slice(0, i).trim();
+  const services = entry.slice(i + 1).split(",").map((x) => x.trim()).filter(Boolean);
+  return { name, gateway: { name, services } };
+}
+/** Gateway services get the policy of their family: "gmail-basicops" → Gmail. */
+const servicePolicy = (service: string): Policy | undefined =>
+  Object.entries(POLICIES).find(([family]) => service.toLowerCase().startsWith(family.toLowerCase()))?.[1];
+
 /** Options for a turn the operator triggered. `approvedSend` unlocks the send tools for this turn only. */
-export function connectorsForTurn(allowed: string[], approvedSend: boolean): TurnConnectors {
+export function connectorsForTurn(entries: string[], approvedSend: boolean): TurnConnectors {
+  const parsed = entries.map(parseConnector);
+  const allowed = parsed.map((c) => c.name);
   const prefixes = allowed.map(connectorPrefix);
+  const gateways = new Map<string, Gateway>(); // tool-name prefix -> gateway
+  for (const c of parsed) if (c.gateway) gateways.set(connectorPrefix(c.name), c.gateway);
   const denied = new Map<string, string>(); // tool name -> reason
   const draftTools: string[] = [];
   const rules: string[] = [];
@@ -95,12 +120,42 @@ export function connectorsForTurn(allowed: string[], approvedSend: boolean): Tur
     draftTools.push(...p.draft.map((t) => `${pre}__${t}`));
     rules.push(p.rules);
   }
-  if (approvedSend && draftTools.length) rules.push(APPROVED_SEND_RULES);
+  const gatewayDrafts = new Set<string>(); // "service/tool" pairs that arm the send approval
+  for (const g of gateways.values()) {
+    for (const svc of g.services) {
+      const p = servicePolicy(svc);
+      if (!p) continue;
+      for (const t of p.draft) gatewayDrafts.add(`${svc}/${t}`);
+      rules.push(`${p.rules} (Through the ${g.name} gateway, these are the ${svc} service's tools, called with tool_invoke.)`);
+    }
+  }
+  if (approvedSend && (draftTools.length || gatewayDrafts.size)) rules.push(APPROVED_SEND_RULES);
+
+  /** Why a gateway call is denied, or undefined when it may run. */
+  const gatewayDenial = (g: Gateway, tool: string, input: any): string | undefined => {
+    if (!GATEWAY_TOOLS.includes(tool)) return `${g.name} ${tool} is not allowed for this agent.`;
+    const server = typeof input?.server === "string" ? input.server : "";
+    if (!g.services.includes(server))
+      return server
+        ? `The ${server} service in ${g.name} is not enabled for this agent. Allowed: ${g.services.join(", ")}.`
+        : `Always pass server (one of: ${g.services.join(", ")}) when using ${g.name}.`;
+    if (tool !== "tool_invoke") return undefined;
+    const p = servicePolicy(server);
+    const name = String(input?.toolName ?? "");
+    // Gateways may name tools differently, so also match by pattern.
+    if (p?.blocked.includes(name) || (p && /trash|spam|delete_label/i.test(name)))
+      return `${server} ${name} is never allowed for this agent.`;
+    if (p && (p.send.includes(name) || /send|reply|forward|delete_draft/i.test(name)) && !approvedSend)
+      return `Sending is locked. Draft the email(s), show the operator the list, and ask them to reply "send".`;
+    return undefined;
+  };
 
   const hook: HookCallback = async (input) => {
     const tool = (input as any).tool_name as string | undefined;
     if (!tool?.startsWith(CLAUDE_AI_PREFIX)) return {};
-    const reason = denied.get(tool) ??
+    const sep = tool.lastIndexOf("__");
+    const gw = gateways.get(tool.slice(0, sep));
+    const reason = gw ? gatewayDenial(gw, tool.slice(sep + 2), (input as any).tool_input) : denied.get(tool) ??
       (prefixes.some((p) => tool.startsWith(`${p}__`)) ? undefined : `The ${tool.split("__")[1]} connector is not enabled for this agent.`);
     if (!reason) return {};
     console.log(`  [connectors] denied ${tool}`);
@@ -114,11 +169,19 @@ export function connectorsForTurn(allowed: string[], approvedSend: boolean): Tur
       `## Your operator's claude.ai connectors\n` +
       `Because your operator triggered this run, you can use their claude.ai connectors: ${allowed.join(", ")}. ` +
       `They act as the operator's own accounts. Their tools are deferred and connect in the background at the start of every run, so they may not be listed yet: ` +
-      `always load them with ToolSearch (for example "select:${prefixes[0]}__list_drafts"), which waits for a connecting server, before calling them. ` +
+      `always load them with ToolSearch (for example "select:${prefixes[0]}__${gateways.has(prefixes[0]) ? "tool_invoke" : "list_drafts"}"), which waits for a connecting server, before calling them. ` +
       `Never tell the operator a connector is down, dropped or disconnected unless ToolSearch in THIS run found none of its tools, or a call to it returned an error; then quote the error. ` +
       `If ToolSearch finds none of its tools, it isn't connected on the Claude account this agent runs as: tell the operator to reconnect it in claude.ai under Settings > Connectors.\n` +
-      rules.map((r) => `- ${r}`).join("\n"),
+      [...[...gateways.values()].map((g) =>
+        `${g.name} is a gateway: list tools with tool_list, read inputs with tool_schema and call them with tool_invoke, always passing server. You may only use these services in it: ${g.services.join(", ")}. Every other service is off limits.`),
+      ...rules].map((r) => `- ${r}`).join("\n"),
     draftTools,
+    isDraftCall: (tool, input: any) => {
+      if (draftTools.includes(tool)) return true;
+      const sep = tool.lastIndexOf("__");
+      return gateways.has(tool.slice(0, sep)) && tool.slice(sep + 2) === "tool_invoke" &&
+        gatewayDrafts.has(`${input?.server}/${input?.toolName}`);
+    },
     hook,
   };
 }
