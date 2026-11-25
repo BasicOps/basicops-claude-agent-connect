@@ -257,7 +257,7 @@ export function startListener(cfg: ListenerConfig): Promise<number> {
       }
       conn = connectorsForTurn(caps.claudeAiConnectors!, approvedSend);
       turnSystemPrompt = `${turnSystemPrompt}\n\n${conn.prompt}`;
-      console.log(`  [connectors] ${caps.claudeAiConnectors!.join(", ")}${approvedSend ? " (send approved)" : ""}`);
+      console.log(`  [connectors] ${caps.claudeAiConnectors!.join("; ")}${approvedSend ? " (send approved)" : ""}`);
     }
 
     // Shell/file turns get the fence (credentials always; folders when allowedDirs
@@ -337,7 +337,7 @@ export function startListener(cfg: ListenerConfig): Promise<number> {
           if (b.type === "tool_use") {
             console.log(`  [tool] ${b.name}`);
             if (/mcp__basicops__(create_reply_in_message|create_message_in_)/.test(b.name)) agentPosted = true;
-            if (conn?.draftTools.includes(b.name)) {
+            if (conn?.isDraftCall(b.name, b.input)) {
               pendingSend.set(ev.convId, Date.now());
             }
           } else if (b.type === "text" && b.text.trim()) {
