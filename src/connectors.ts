@@ -86,6 +86,8 @@ export type TurnConnectors = {
  * the hook only lets calls through whose `server` argument is on that list.
  */
 const GATEWAY_TOOLS = ["tool_list", "tool_schema", "tool_invoke"];
+/** tool_invoke on a gateway in the agent's own mcpServers, e.g. mcp__marinegrade-mcp__tool_invoke. */
+const SELF_GATEWAY_INVOKE = /^mcp__[^_].*__tool_invoke$/;
 type Gateway = { name: string; services: string[] };
 function parseConnector(entry: string): { name: string; gateway?: Gateway } {
   const i = entry.indexOf(":");
@@ -140,6 +142,10 @@ export function connectorsForTurn(entries: string[], approvedSend: boolean): Tur
         ? `The ${server} service in ${g.name} is not enabled for this agent. Allowed: ${g.services.join(", ")}.`
         : `Always pass server (one of: ${g.services.join(", ")}) when using ${g.name}.`;
     if (tool !== "tool_invoke") return undefined;
+    return serviceDenial(server, input);
+  };
+  /** The service's own guardrails (Gmail: no trash, send only once approved), for any gateway. */
+  const serviceDenial = (server: string, input: any): string | undefined => {
     const p = servicePolicy(server);
     const name = String(input?.toolName ?? "");
     // Gateways may name tools differently, so also match by pattern.
@@ -150,9 +156,21 @@ export function connectorsForTurn(entries: string[], approvedSend: boolean): Tur
     return undefined;
   };
 
-  const hook: HookCallback = async (input) => {
+  const hook: HookCallback = async (input_) => {
+    const input = input_;
     const tool = (input as any).tool_name as string | undefined;
-    if (!tool?.startsWith(CLAUDE_AI_PREFIX)) return {};
+    if (!tool) return {};
+    // A gateway the agent connects to itself (an mcpServers entry, limited by
+    // the gateway's own group): the gateway decides which services it reaches,
+    // and these hooks keep each service's guardrails.
+    if (!tool.startsWith(CLAUDE_AI_PREFIX) && SELF_GATEWAY_INVOKE.test(tool)) {
+      const input = (input_ as any).tool_input;
+      const why = serviceDenial(String(input?.server ?? ""), input);
+      if (!why) return {};
+      console.log(`  [connectors] denied ${tool} ${input?.server}/${input?.toolName}`);
+      return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: why } };
+    }
+    if (!tool.startsWith(CLAUDE_AI_PREFIX)) return {};
     const sep = tool.lastIndexOf("__");
     const gw = gateways.get(tool.slice(0, sep));
     const reason = gw ? gatewayDenial(gw, tool.slice(sep + 2), (input as any).tool_input) : denied.get(tool) ??
@@ -174,10 +192,14 @@ export function connectorsForTurn(entries: string[], approvedSend: boolean): Tur
       `If ToolSearch finds none of its tools, it isn't connected on the Claude account this agent runs as: tell the operator to reconnect it in claude.ai under Settings > Connectors.\n` +
       [...[...gateways.values()].map((g) =>
         `${g.name} is a gateway: list tools with tool_list, read inputs with tool_schema and call them with tool_invoke, always passing server. You may only use these services in it: ${g.services.join(", ")}. Every other service is off limits.`),
-      ...rules].map((r) => `- ${r}`).join("\n"),
+      ...rules,
+      `Gmail reached through a gateway (tool_invoke on a gmail service) follows the same Gmail rules: no trash or spam, and sending only after the operator replies "send".`,
+      ].map((r) => `- ${r}`).join("\n"),
     draftTools,
     isDraftCall: (tool, input: any) => {
       if (draftTools.includes(tool)) return true;
+      if (!tool.startsWith(CLAUDE_AI_PREFIX) && SELF_GATEWAY_INVOKE.test(tool))
+        return !!servicePolicy(String(input?.server ?? ""))?.draft.includes(String(input?.toolName ?? ""));
       const sep = tool.lastIndexOf("__");
       return gateways.has(tool.slice(0, sep)) && tool.slice(sep + 2) === "tool_invoke" &&
         gatewayDrafts.has(`${input?.server}/${input?.toolName}`);
