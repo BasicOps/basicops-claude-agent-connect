@@ -93,7 +93,7 @@ async function askTab(tabId) {
   try {
     const res = await chrome.tabs.sendMessage(tabId, { type: "bo-task-ask" });
     if (!res) return null;
-    return { id: res.id == null ? null : String(res.id), name: res.name || "", description: res.description || "", parents: res.parents ?? [], trail: res.trail ?? [], project: res.project ?? null, projectName: res.projectName || "" };
+    return { id: res.id == null ? null : String(res.id), name: res.name || "", description: res.description || "", parents: res.parents ?? [], trail: res.trail ?? [], project: res.project ?? null, projectName: res.projectName || "", url: res.url || "" };
   } catch {
     // No content script answering: not a BasicOps page, not loaded yet, or
     // orphaned. See `stranded` for why the last one needs saying out loud.
@@ -121,7 +121,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg?.type === "bo-task" && sender.tab?.id != null) {
     // A null id is a real answer: no task is open. Stringifying it here is
     // how the drawer ended up asking the bridge about a task called "null".
-    const task = { id: msg.id == null ? null : String(msg.id), name: msg.name || "", description: msg.description || "", parents: msg.parents ?? [], trail: msg.trail ?? [], project: msg.project ?? null, projectName: msg.projectName || "" };
+    const task = { id: msg.id == null ? null : String(msg.id), name: msg.name || "", description: msg.description || "", parents: msg.parents ?? [], trail: msg.trail ?? [], project: msg.project ?? null, projectName: msg.projectName || "", url: msg.url || "" };
     remember(sender.tab.id, task);
     chrome.runtime.sendMessage({ type: "bo-task-changed", tabId: sender.tab.id, ...task }).catch(() => {});
     return;
@@ -130,7 +130,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg?.type === "bo-task-get") {
     (async () => {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.id) return reply({ tabId: null, id: null, name: "", description: "", parents: [], trail: [], project: null, projectName: "" });
+      if (!tab?.id) return reply({ tabId: null, id: null, name: "", description: "", parents: [], trail: [], project: null, projectName: "", url: "" });
       const answered = await askTab(tab.id);
       // On a BasicOps page with no answer, the watcher is gone. Remembering
       // what that tab used to show would put a stale task in the drawer and
@@ -147,6 +147,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         trail: fresh?.trail ?? [],
         project: fresh?.project ?? null,
         projectName: fresh?.projectName ?? "",
+        url: fresh?.url ?? "",
         needsReload: !answered && (await stranded(tab)),
       });
     })();

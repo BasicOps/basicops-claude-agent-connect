@@ -13,7 +13,21 @@ const BRIDGE = (await chrome.storage.local.get("bridge")).bridge || "http://127.
 
 let drawer;
 try {
-  drawer = mountDrawer({ bridge: BRIDGE, mount: document.getElementById("drawer") });
+  drawer = mountDrawer({
+    bridge: BRIDGE,
+    mount: document.getElementById("drawer"),
+    /**
+     * Going to a task means sending the tab there, not telling the panel to
+     * pretend. The page then reports the task it landed on and the panel
+     * follows through the same path as every other task change, so the recent
+     * list adds a way to reach a task and changes nothing else.
+     */
+    openTask: async (task, url) => {
+      if (!url) return;
+      const id = await activeTabId();
+      if (id) await chrome.tabs.update(id, { url });
+    },
+  });
 } catch (e) {
   // Say so in the panel rather than leaving a white box. Without this the
   // only evidence is in a devtools window for the panel, which you have to
@@ -43,7 +57,7 @@ async function refresh() {
   notice.style.display = res.needsReload ? "block" : "none";
   shownTab = res.tabId;
   shownTask = res.id;
-  drawer.setTask(res.id, res.name, res.description, { parents: res.parents, trail: res.trail, project: res.project, projectName: res.projectName });
+  drawer.setTask(res.id, res.name, res.description, { parents: res.parents, trail: res.trail, project: res.project, projectName: res.projectName, url: res.url });
 }
 
 chrome.runtime.onMessage.addListener(async (msg) => {
@@ -54,7 +68,7 @@ chrome.runtime.onMessage.addListener(async (msg) => {
   notice.style.display = "none";
   shownTab = msg.tabId;
   shownTask = msg.id;
-  drawer.setTask(msg.id, msg.name, msg.description, { parents: msg.parents, trail: msg.trail, project: msg.project, projectName: msg.projectName });
+  drawer.setTask(msg.id, msg.name, msg.description, { parents: msg.parents, trail: msg.trail, project: msg.project, projectName: msg.projectName, url: msg.url });
 });
 
 chrome.tabs.onActivated.addListener(refresh);

@@ -50,6 +50,14 @@ const SESSIONS_PATH = join(CONFIG_DIR, "bridge.sessions.json");
 // Task names, kept across restarts so a subtask can still find its parent by
 // breadcrumb after the bridge has been restarted.
 const NAMES_PATH = join(CONFIG_DIR, "bridge.names.json");
+// Where each task was last open in BasicOps. A task URL cannot be rebuilt from
+// a task id, so recording the one we were told is the only way to get back to
+// a task later. See the recent list below.
+const URLS_PATH = join(CONFIG_DIR, "bridge.urls.json");
+// When each task was last worked: a turn ran on it, or a folder was bound to
+// it. Opening a task is not working on it, which is what keeps the recent list
+// to tasks you have actually done something with.
+const WORKED_PATH = join(CONFIG_DIR, "bridge.worked.json");
 // Folders the operator has added from the drawer. The drawer starts from the
 // agent's folders; it does not borrow the agent's list, so adding one here
 // never widens what the agent itself may touch.
@@ -457,6 +465,34 @@ export async function startBridge(): Promise<number> {
   const projectKey = (project: string) => "project:" + project;
 
   const names = new PersistedMap<string>(NAMES_PATH);
+  const urls = new PersistedMap<string>(URLS_PATH);
+  const worked = new PersistedMap<number>(WORKED_PATH);
+  const RECENT = 15; // how many the drawer offers
+  const REMEMBER = 60; // how many are kept, so the file cannot grow for ever
+
+  /**
+   * Mark a task as worked, which is what puts it in the drawer's recent list.
+   *
+   * Called when a turn starts and when a folder is bound, not when a task is
+   * merely opened: a list of everything you glanced at is a browser history,
+   * and you already have one of those.
+   */
+  const touch = (task: string) => {
+    worked.set(task, Date.now());
+    if (worked.size <= REMEMBER) return;
+    const oldest = [...worked.entries()].sort((a, b) => a[1] - b[1]).slice(0, worked.size - REMEMBER);
+    for (const [id] of oldest) worked.delete(id);
+  };
+
+  /** Worked tasks, newest first, that we can actually navigate back to. */
+  const recent = () =>
+    [...worked.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([task, at]) => ({ task, name: names.get(task) ?? "", url: urls.get(task) ?? "", at }))
+      // No name or no URL means nothing to show or nowhere to go. A task bound
+      // through the raw panel rather than the extension has neither.
+      .filter((t) => t.name && t.url)
+      .slice(0, RECENT);
 
   /** The id of a task we have been told the name of. Most recent wins. */
   const idNamed = (want: string): string | undefined => {
@@ -915,6 +951,10 @@ export async function startBridge(): Promise<number> {
         return json(200, { task, said: said(task) });
       }
 
+      // The drawer's recent list. Not task-scoped: it is the same list
+      // whichever task is open.
+      if (url.pathname === "/recent") return json(200, { tasks: recent() });
+
       if (url.pathname === "/preview") {
         const target = String(url.searchParams.get("url") ?? "");
         try {
@@ -983,6 +1023,18 @@ export async function startBridge(): Promise<number> {
      * on screen and the credentials to read it; the bridge has neither.
      */
     if (url.pathname === "/context") {
+      /**
+       * Where this task is open, so the recent list can go back to it.
+       *
+       * Recorded for every task the panel reports, worked or not, because the
+       * URL is only on offer while the task is actually open. Only BasicOps
+       * URLs: this is handed straight to a tab later, and the panel is not the
+       * place to learn that from somewhere else.
+       */
+      const seen = typeof payload.url === "string" ? payload.url.trim() : "";
+      if (seen && /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.basicops\.com\//i.test(seen) && urls.get(id) !== seen) {
+        urls.set(id, seen);
+      }
       if (Array.isArray(payload.parents)) {
         const chain = payload.parents.filter((x: unknown) => typeof x === "string" && /^\d+$/.test(x)) as string[];
         if (chain.length) parents.set(id, chain);
@@ -1050,6 +1102,9 @@ export async function startBridge(): Promise<number> {
       // can't be resumed here, so moving the folder starts a new thread.
       const sessionId = prev && prev.workdir === checked.dir ? prev.sessionId : undefined;
       bindings.set(key, { workdir: checked.dir, sessionId });
+      // Binding a folder counts as working on it: it is deliberate, and it is
+      // the one thing you have to do before a task can do anything at all.
+      if (!whole) touch(id);
       // No session carried over means a new thread, so the old scrollback
       // belongs to a conversation the agent can no longer see.
       if (!whole && !sessionId) transcripts.delete(id);
@@ -1105,6 +1160,9 @@ export async function startBridge(): Promise<number> {
 
       const why = blocked(id);
       if (why) return json(409, { error: why });
+      // Talking to a task is what makes it recent. After the refusals above,
+      // so a turn that never started does not put the task in the list.
+      touch(id);
       remember(id, "you", text);
       // The scrollback is text, and these images are never written anywhere,
       // so a replay can only say one came with the message. Better than a

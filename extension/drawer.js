@@ -33,6 +33,12 @@ const CSS = `
     --accent: #7aa2f7; --warn: #ffd28a; --warn-bg: #3a2c0d; --err: #ff8a80;
   }
 }
+.recent { padding: 7px 10px; border-bottom: 1px solid var(--line); background: var(--card); }
+.recent select {
+  width: 100%; font: inherit; font-size: 12px; padding: 4px 6px; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg);
+}
+.recent select:disabled { color: var(--muted); cursor: default; }
 .head { padding: 10px 12px; border-bottom: 1px solid var(--line); }
 .head .line { display: flex; gap: 8px; align-items: baseline; }
 .head .label { color: var(--fg); font-size: 12px; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -337,13 +343,26 @@ const el = (tag, cls, text) => {
   return n;
 };
 
-export function mountDrawer({ bridge = "http://127.0.0.1:4710", token, task, mount = document.body } = {}) {
+export function mountDrawer({ bridge = "http://127.0.0.1:4710", token, task, mount = document.body, openTask } = {}) {
   const host = el("div");
   host.style.height = "100%";
   const root = host.attachShadow({ mode: "open" });
   root.append(el("style", null, CSS));
 
   const d = el("div", "d");
+  /**
+   * Tasks you have worked on, newest first, as somewhere to jump back to.
+   *
+   * It picks the task in the app rather than in the panel: choosing one sends
+   * the host to that task's URL, the app then reports the task it landed on,
+   * and the drawer follows through the same `setTask` as every other change.
+   * So this adds a way to get to a task and changes nothing about how the
+   * drawer decides which task it is on.
+   */
+  const picker = el("select");
+  picker.title = "Jump back to a task you have worked on";
+  const recentRow = el("div", "recent");
+  recentRow.append(picker);
   const head = el("div", "head");
   const dot = el("span", "dot");
   const title = el("span", "title", "Claude");
@@ -372,7 +391,7 @@ export function mountDrawer({ bridge = "http://127.0.0.1:4710", token, task, mou
   const bar = el("div", "bar");
   bar.append(send, stop, lock);
   foot.append(tray, input, bar);
-  d.append(head, body, foot);
+  d.append(recentRow, head, body, foot);
   root.append(d);
   mount.append(host);
 
@@ -771,6 +790,7 @@ export function mountDrawer({ bridge = "http://127.0.0.1:4710", token, task, mou
           if (ev.state === "error") row("err", ev.error || "The turn failed.");
           else if (ev.state === "stopped") row("note", "Stopped.");
           refresh();
+          loadRecent();
         }
       }
     };
@@ -787,16 +807,69 @@ export function mountDrawer({ bridge = "http://127.0.0.1:4710", token, task, mou
     if (!current || !auth) return;
     const chain = lineage?.parents ?? [];
     const trail = lineage?.trail ?? [];
-    const text = [name || "", description || "", chain.join(","), trail.join(">")].join("\u0000");
+    const where = lineage?.url || "";
+    const text = [name || "", description || "", chain.join(","), trail.join(">"), where].join("\u0000");
     if (!name && !description && !chain.length && !trail.length) return;
     if (shared.get(current) === text) return;
     shared.set(current, text);
     try {
-      await post("/context", { title: name || "", description: description || "", parents: chain, trail });
+      // `url` is where this task is open, which is the only way back to it
+      // later: a task URL cannot be rebuilt from a task id.
+      await post("/context", { title: name || "", description: description || "", parents: chain, trail, url: where });
     } catch {
       // Context is a nicety. Losing it must never stop the drawer working.
     }
   }
+
+  /**
+   * Fill the recent list from the bridge.
+   *
+   * The bridge decides what counts as recent, because it is the only thing
+   * that sees every turn: a task gets in when you talk to it or bind a folder
+   * to it, not when you merely open it.
+   */
+  let known = [];
+  async function loadRecent() {
+    if (!auth) return;
+    try {
+      const res = await fetch(`${bridge}/recent?t=${encodeURIComponent(auth)}`);
+      if (!res.ok) return;
+      drawRecent((await res.json()).tasks ?? []);
+    } catch {
+      // A convenience. Never worth a red line in the transcript.
+    }
+  }
+
+  function drawRecent(tasks) {
+    known = tasks;
+    picker.replaceChildren();
+    // The first option stays selected, so this reads as something you do
+    // rather than something the drawer is telling you about itself. The task
+    // the drawer is on is already named in the header below.
+    const placeholder = el("option", null, tasks.length ? "Recent tasks…" : "No recent tasks yet");
+    placeholder.value = "";
+    picker.append(placeholder);
+    for (const t of tasks) {
+      const o = el("option", null, t.name);
+      o.value = t.task;
+      o.title = `${t.name}  ·  #${t.task}`;
+      picker.append(o);
+    }
+    picker.value = "";
+    picker.disabled = !tasks.length;
+  }
+
+  picker.onchange = () => {
+    const id = picker.value;
+    picker.value = "";
+    const hit = known.find((t) => t.task === id);
+    if (!hit) return;
+    // The drawer has no idea what a tab is, so going there is the host's job.
+    // Without a host to ask, show it here instead, which is what the demo page
+    // and the raw panel want anyway.
+    if (openTask) openTask(hit.task, hit.url);
+    else setTask(hit.task, hit.name);
+  };
 
   /** The name is the heading; the number is small print beside the folder. */
   function setHeading(id, name) {
@@ -873,6 +946,7 @@ export function mountDrawer({ bridge = "http://127.0.0.1:4710", token, task, mou
     shareContext(name, description, lineage);
     open();
     refresh();
+    loadRecent();
   }
 
   /**
@@ -1040,6 +1114,9 @@ export function mountDrawer({ bridge = "http://127.0.0.1:4710", token, task, mou
 
   paint();
   if (task != null) setTask(task);
+  // The list does not depend on a task being open, so fill it either way.
+  drawRecent([]);
+  loadRecent();
 
   return {
     element: host,

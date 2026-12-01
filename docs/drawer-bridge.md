@@ -302,6 +302,36 @@ will refuse the calls.
 Try it at `/demo`: a pretend BasicOps with three tasks, mounting the same
 module the real app would.
 
+### Jumping back to a task
+
+A dropdown at the top of the drawer lists tasks you have worked on, newest
+first, by name. Choosing one goes to that task.
+
+It picks the task **in the app**, not in the panel: the host is handed the
+task's URL, the page then reports whatever task it landed on, and the drawer
+follows through the same `setTask` as every other task change. So this adds a
+way to reach a task and changes nothing about how the drawer decides which task
+it is on. In the side panel the host is four lines of `chrome.tabs.update`; the
+drawer itself has no idea what a tab is. Without an `openTask` host, which is
+the demo page and the raw panel, it just shows the task in the drawer.
+
+**The URL has to be recorded while the task is open**, because a task URL
+cannot be rebuilt from a task id: the `?l=` share token is the id in base 36
+plus six more characters that are not ours to produce. So `/context` carries
+`url` for every task the panel reports, kept in `bridge.urls.json`, and the
+list only offers tasks it has a URL for. A task bound through the raw panel has
+none, so it does not appear.
+
+**Opening a task is not working on it.** A task joins the list when a turn runs
+on it or a folder is bound to it, which is the difference between a list of
+what you are working on and a second browser history. `bridge.worked.json` holds
+when each one was last worked, the newest 15 are offered and the newest 60 kept.
+
+Two consequences worth knowing. The list starts empty after this change and
+fills as you work, since nothing recorded a URL before. And a task you have
+worked on from the raw panel rather than the extension will never appear,
+because nothing ever told the bridge where it lives.
+
 ### Lock to task
 
 The checkbox by Send pins the panel to the task that's open now. While it is
@@ -332,9 +362,10 @@ next piece.
 | `GET /` | the raw protocol tester |
 | `GET /demo`, `/drawer.js` | the drawer, and a pretend app to switch tasks in |
 | `GET /state?task=` | `{ workdir, sessionId, busy, pending }` |
+| `GET /recent` | tasks you have worked on, newest first, with a URL to reach them |
 | `GET /events?task=` | SSE: `text`, `tool`, `ask`, `bound`, `turn` |
 | `POST /bind` | `{ task, workdir }` bind the task's folder |
-| `POST /context` | `{ task, title, description }` what the task says |
+| `POST /context` | `{ task, title, description, url }` what the task says, and where it is |
 | `POST /pick` | open a folder picker on the Mac, return the path |
 | `POST /allow` | `{ workdir }` add a folder to the drawer's own fence |
 | `POST /message` | `{ task, text, interrupt, images }` run a turn |

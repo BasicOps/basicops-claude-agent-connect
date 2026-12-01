@@ -76,7 +76,10 @@
     sentId = id;
     sentText = text;
     try {
-      chrome.runtime.sendMessage({ type: "bo-task", id, name: d.title, description: d.description, parents, trail, project, projectName });
+      // The URL goes with it so the drawer's recent list can come back to
+      // this task later. A task URL cannot be rebuilt from a task id, so the
+      // only chance to record one is while the task is open.
+      chrome.runtime.sendMessage({ type: "bo-task", id, name: d.title, description: d.description, parents, trail, project, projectName, url: location.href });
     } catch {
       // The extension was reloaded; the next change reconnects.
     }
@@ -254,6 +257,7 @@
       trail,
       project,
       projectName: project ? trail[0] || "" : "",
+      url: location.href,
     });
     return true;
   });
