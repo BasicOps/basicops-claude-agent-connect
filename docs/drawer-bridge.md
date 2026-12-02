@@ -55,6 +55,7 @@ launchctl bootout gui/$(id -u)/com.basicops.claude-bridge
 | `claudePath` | Claude Code binary. Default: `claude` on PATH. |
 | `claudeAiConnectors` | claude.ai connectors a turn may use, by name. Empty (the default) denies every one. |
 | `agent` | An agent whose capabilities the drawer takes on, e.g. `"roy-claude"`. |
+| `agents` | Which agent to run as in which workspace, keyed by workspace. See below. |
 | `approvals` | Ask before every write and shell call. Default: true alone, false with `agent`. |
 
 ## Running as an agent
@@ -88,6 +89,88 @@ signed into another workspace, while the agent that owns that very folder had
 a `basicops-taskflow` MCP server pointed at the right one all along. An agent
 you have already configured is a better starting point than a fresh set of
 defaults.
+
+### One agent per workspace
+
+One bridge serves every BasicOps workspace you have open, and a workspace has
+its own agent: its own BasicOps server, workplace lock, folders and
+credentials. `agents` says which is which.
+
+```json
+{
+  "agent": "roy-claude",
+  "agents": {
+    "taskflow.basicops.com": "roy-claude",
+    "app.basicops.com/491769691082949556": "claude-mac"
+  }
+}
+```
+
+The key is the workspace, taken from the page the task was seen on. Two shapes,
+because BasicOps has two: a workspace with its own subdomain is just the host,
+and one on the shared host carries its id, since `app.basicops.com` alone would
+merge every workspace there into one. `agent` stays as the fallback for a task
+whose workspace we were never told, which is what a task bound through the raw
+panel rather than the extension looks like.
+
+The startup log says it back to you, one block per agent, because a bridge
+serving two workspaces has two of everything and a single line reading
+`agent: roy-claude` is how you spend an hour debugging the wrong one:
+
+```
+[bridge] agent: roy-claude → taskflow.basicops.com, every other workspace
+[bridge]   mcp servers: basicops-taskflow, campaign-previewer, marinegrade-mcp
+[bridge]   workplace: https://taskflow.basicops.com
+[bridge] agent: claude-mac → app.basicops.com/491769691082949556
+[bridge]   mcp servers: basicops-marinegrade
+[bridge]   workplace: https://app.basicops.com/491769691082949556
+```
+
+Everything that comes from an agent is resolved per turn and cached per agent:
+its tools, its rules, its credentials and its folders. So the fence is the
+agent's too. A MarineGrade task is refused a BasicOps checkout and a Taskflow
+task is refused a Meetingpad one, which is the separation the two agents'
+configs always described and the drawer used to ignore.
+
+**A thread belongs to the agent that started it.** A session carries that
+agent's MCP servers, fence and workplace lock for its whole life, so a task
+whose workspace agent has changed starts a fresh one rather than being handed
+to the wrong setup:
+
+```
+[bridge] session 4f1c8296 ran as roy-claude, this task now runs as claude-mac; starting fresh
+```
+
+Folders you add from the drawer stay the drawer's own, shared by every agent.
+That is deliberate: it is your list, not theirs, and it is why `[bridge]
+folders:` at the top is wider than any one agent's.
+
+### Authenticating an agent's BasicOps server
+
+The BasicOps MCP endpoint works out both the agent and the workspace from the
+key alone: the `?agent=` and `?workplace=` URL parameters are ignored. So which
+workspace a server reaches is decided by whose key it carries, and
+`scripts/basicops-agent-headers.mjs` hands it over without a second copy of the
+secret:
+
+```json
+"mcpServers": {
+  "basicops-marinegrade": {
+    "type": "http",
+    "url": "https://app.basicops.com/mcp",
+    "headersHelper": "node /abs/path/scripts/basicops-agent-headers.mjs claude-mac"
+  }
+},
+"operatorBasicops": {
+  "server": "basicops-marinegrade",
+  "workplaceUrl": "https://app.basicops.com/491769691082949556"
+}
+```
+
+The helper reads `BASICOPS_API_KEY` from `~/.config/basicops-agent/<agent>.env`,
+the same file the agent's launchd job sources. An `authToken` in the JSON would
+work too, and would mean the same key in two files with one of them eventually
+being the stale one.
 
 ### Approvals
 

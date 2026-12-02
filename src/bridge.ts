@@ -39,7 +39,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { query, type PermissionResult, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { connectorPrefix, connectorsForTurn, resolveClaudeExecutable } from "./connectors.js";
-import { loadCapabilities, loadAgentEnv } from "./config.js";
+import { loadCapabilities, loadAgentEnv, type AgentCapabilities } from "./config.js";
 import { basicopsReadOnlyHook, expandHome, fenceHook, fenceRoots, workplaceLock } from "./fence.js";
 import { RuleBook } from "./rules.js";
 import { PersistedMap, sessionExists } from "./state.js";
@@ -132,6 +132,25 @@ type BridgeConfig = {
    */
   agent?: string;
   /**
+   * Which agent to run as in which BasicOps workspace, keyed by workspace.
+   *
+   * One bridge serves every workspace you have open, and a workspace has its
+   * own agent: its own BasicOps server, workplace lock, folders and
+   * credentials. So this is resolved per task from the page it was seen on,
+   * and `agent` above is the fallback for a task whose workspace we have not
+   * been told.
+   *
+   * ```json
+   * { "agents": { "taskflow.basicops.com": "roy-claude",
+   *               "app.basicops.com/491769691082949556": "claude-mac" } }
+   * ```
+   *
+   * The key is what `workspaceKey` makes of the task's URL: the host, plus the
+   * workspace id when the workspace lives on the shared host rather than its
+   * own subdomain.
+   */
+  agents?: Record<string, string>;
+  /**
    * Stop and ask before every write and shell call. Default: true on its own,
    * false when `agent` is set, since that agent doesn't ask either.
    */
@@ -151,7 +170,19 @@ type BridgeConfig = {
  * deciding the folder: re-anchor a project and its tasks follow, instead of
  * being quietly pinned to wherever they first ran.
  */
-type Binding = { workdir: string; sessionId?: string; from?: string };
+type Binding = {
+  workdir: string;
+  sessionId?: string;
+  from?: string;
+  /**
+   * The agent the session was started under. A session carries that agent's
+   * MCP servers, fence and workplace lock for the whole life of the thread,
+   * so one started as another agent cannot be resumed here. Absent on every
+   * binding written before the bridge could run as more than one agent, which
+   * is read as `agent` from the config: that is what they all ran as.
+   */
+  agent?: string;
+};
 
 /** One line of a task's drawer scrollback. "" is the agent's own words. */
 type Said = { kind: "" | "you" | "note" | "err" | "tool"; text: string };
@@ -175,6 +206,31 @@ function loadConfig(): BridgeConfig {
     console.log(`[bridge] new token written to ${CONFIG_PATH}`);
   }
   return cfg;
+}
+
+/**
+ * Which BasicOps workspace a task URL is in.
+ *
+ * Two shapes, both real. A workspace can have its own subdomain
+ * (`taskflow.basicops.com/c/...`), or sit on the shared host with its id as
+ * the first path segment (`app.basicops.com/491769691082949556/c/...`). The
+ * host on its own would merge every workspace on the shared host into one, so
+ * a numeric first segment is part of the key when there is one.
+ *
+ * "" when there is nothing to read, which is what a task bound through the raw
+ * panel rather than the extension looks like.
+ */
+export function workspaceKey(url: string | undefined): string {
+  if (!url) return "";
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return "";
+  }
+  if (u.protocol !== "https:") return "";
+  const first = u.pathname.split("/").filter(Boolean)[0] ?? "";
+  return /^\d+$/.test(first) ? `${u.host}/${first}` : u.host;
 }
 
 /**
@@ -376,72 +432,121 @@ function checkDir(raw: unknown): { dir: string } | { error: string } {
 export async function startBridge(): Promise<number> {
   const cfg = loadConfig();
   const port = cfg.port ?? 4710;
-  // The agent this drawer runs as, if any. Everything below prefers the
-  // bridge's own config where it is set, and falls back to the agent's.
-  const caps = cfg.agent ? loadCapabilities(cfg.agent) : undefined;
-  const rules = caps ? new RuleBook(caps.vault, caps.workplaceRules) : undefined;
   /**
-   * The agent's own environment, which its launchd job sources and a bridge
-   * started by hand does not. Without it the drawer runs the agent's skills
-   * with none of the agent's credentials.
+   * Everything a turn takes from the agent it runs as.
+   *
+   * One bridge serves every workspace, and a workspace has its own agent, so
+   * this is resolved per turn rather than once at startup. Cached per agent:
+   * it is a handful of file reads, and the standing rules re-read themselves
+   * every turn anyway.
    */
-  const agentEnv = cfg.agent ? loadAgentEnv(cfg.agent) : {};
+  type Setup = {
+    name?: string;
+    caps?: AgentCapabilities;
+    rules?: RuleBook;
+    /**
+     * The agent's own environment, which its launchd job sources and a bridge
+     * started by hand does not. Without it the drawer runs the agent's skills
+     * with none of the agent's credentials.
+     */
+    env: Record<string, string>;
+    connectors: string[];
+    conn: ReturnType<typeof connectorsForTurn>;
+    /**
+     * The agent's own BasicOps server, if it has one: the thing that can
+     * actually read a task, in the workspace the operator is looking at.
+     */
+    basicopsReader?: string;
+    ask: boolean;
+    agentTools: string[];
+    claudePath: string;
+  };
+
+  const setups = new Map<string, Setup>();
+  const setupFor = (name?: string): Setup => {
+    const cached = setups.get(name ?? "");
+    if (cached) return cached;
+    const caps = name ? loadCapabilities(name) : undefined;
+    // Which claude.ai connectors a turn may touch. Empty denies them all: the
+    // hook refuses any `mcp__claude_ai_*` tool outside this list, so a
+    // connector signed into the wrong workspace cannot be reached at all.
+    const connectors = cfg.claudeAiConnectors ?? caps?.claudeAiConnectors ?? [];
+    const conn = connectorsForTurn(connectors, false);
+    /**
+     * Does every write and shell call stop and wait for the operator?
+     *
+     * With no agent to match, yes: a drawer that acts unseen is worse than one
+     * that asks. Running as an agent, no, because that agent does not ask and
+     * the point of naming one is to behave like it. The fence, the connector
+     * allowlist, the read-only rule and the workplace lock still apply; they
+     * are hooks, and they run whatever the permission mode.
+     */
+    const ask = cfg.approvals ?? !caps;
+    const claudePath = findClaude(cfg.claudePath ?? caps?.claudeCodePath);
+    if (!claudePath) {
+      throw new Error(
+        "No Claude Code binary found. Install it (or set claudePath in " +
+          `${CONFIG_PATH}): the SDK's bundled CLI breaks every approval prompt.`,
+      );
+    }
+    const setup: Setup = {
+      name,
+      caps,
+      rules: caps ? new RuleBook(caps.vault, caps.workplaceRules) : undefined,
+      env: name ? loadAgentEnv(name) : {},
+      connectors,
+      conn,
+      basicopsReader: (() => {
+        const named = caps?.operatorBasicops?.server;
+        if (named) return `mcp__${named}`;
+        const guess = Object.keys(caps?.mcpServers ?? {}).find((n) => /basicops/i.test(n));
+        return guess ? `mcp__${guess}` : undefined;
+      })(),
+      ask,
+      /** The agent's own tool set: what the listener allows it, plus coding. */
+      agentTools: [
+        "mcp__basicops",
+        "WebSearch",
+        "WebFetch",
+        ...Object.keys(caps?.mcpServers ?? {}).map((n) => `mcp__${n}`),
+        ...(caps?.plugins?.length ? ["Skill"] : []),
+        ...(caps?.allowedTools ?? []),
+        ...CODING_TOOLS,
+        ...(connectors.length ? conn.allowedTools : []),
+      ],
+      claudePath,
+    };
+    setups.set(name ?? "", setup);
+    return setup;
+  };
+
+  /** Every agent this bridge may run as, the fallback first. */
+  const agentNames = (): (string | undefined)[] => [...new Set<string | undefined>([cfg.agent, ...Object.values(cfg.agents ?? {})])];
+  // Load them all now, so a typo in an agent name or a missing config file
+  // fails at startup rather than on the first turn in that workspace.
+  for (const name of agentNames()) setupFor(name);
+
   /**
    * The fence: the agent's folders as a starting point, the bridge's own
    * config, and whatever the operator has since added from the drawer.
    *
-   * Based on the agent, not dependent on it. Roy's list is where this starts,
-   * but a task that needs another checkout should not mean editing Roy's
-   * config and widening what Roy itself may touch on every run.
+   * Based on the agent, not dependent on it. Roy's list is where a Taskflow
+   * turn starts, but a task that needs another checkout should not mean
+   * editing Roy's config and widening what Roy itself may touch on every run.
+   *
+   * With no agent named, every configured agent's folders together. That is
+   * the drawer's whole scope, which is what a question with no task to anchor
+   * it ("which folders can I offer?") is really asking.
    */
   const added = new PersistedMap<string>(ALLOWED_PATH);
-  const fenceDirs = () => {
-    const dirs = [...(cfg.allowedDirs ?? []), ...(caps?.coding?.allowedDirs ?? [])].map((d) => resolve(expandHome(d)));
-    for (const dir of added.values()) dirs.push(dir);
-    return [...new Set(dirs)];
+  const fenceDirs = (agent?: string) => {
+    const from = agent === undefined ? agentNames() : [agent];
+    const dirs = [...(cfg.allowedDirs ?? [])];
+    for (const name of from) dirs.push(...(setupFor(name).caps?.coding?.allowedDirs ?? []));
+    const out = dirs.map((d) => resolve(expandHome(d)));
+    for (const dir of added.values()) out.push(dir);
+    return [...new Set(out)];
   };
-  const allowedDirs = fenceDirs();
-  // Which claude.ai connectors a turn may touch. Empty denies them all: the
-  // hook refuses any `mcp__claude_ai_*` tool outside this list, so a connector
-  // signed into the wrong workspace cannot be reached at all.
-  const connectors = cfg.claudeAiConnectors ?? caps?.claudeAiConnectors ?? [];
-  const conn = connectorsForTurn(connectors, false);
-  // The agent's own BasicOps server, if it has one: the thing that can
-  // actually read a task, in the workspace the operator is looking at.
-  const basicopsReader = (() => {
-    const named = caps?.operatorBasicops?.server;
-    if (named) return `mcp__${named}`;
-    const guess = Object.keys(caps?.mcpServers ?? {}).find((n) => /basicops/i.test(n));
-    return guess ? `mcp__${guess}` : undefined;
-  })();
-  /**
-   * Does every write and shell call stop and wait for the operator?
-   *
-   * With no agent to match, yes: a drawer that acts unseen is worse than one
-   * that asks. Running as an agent, no, because that agent does not ask and
-   * the point of naming one is to behave like it. The fence, the connector
-   * allowlist, the read-only rule and the workplace lock still apply; they are
-   * hooks, and they run whatever the permission mode.
-   */
-  const ask = cfg.approvals ?? !caps;
-  /** The agent's own tool set: what the listener allows it, plus coding. */
-  const agentTools = [
-    "mcp__basicops",
-    "WebSearch",
-    "WebFetch",
-    ...Object.keys(caps?.mcpServers ?? {}).map((name) => `mcp__${name}`),
-    ...(caps?.plugins?.length ? ["Skill"] : []),
-    ...(caps?.allowedTools ?? []),
-    ...CODING_TOOLS,
-    ...(connectors.length ? conn.allowedTools : []),
-  ];
-  const claudePath = findClaude(cfg.claudePath ?? caps?.claudeCodePath);
-  if (!claudePath) {
-    throw new Error(
-      "No Claude Code binary found. Install it (or set claudePath in " +
-        `${CONFIG_PATH}): the SDK's bundled CLI breaks every approval prompt.`,
-    );
-  }
   const bindings = new PersistedMap<Binding>(SESSIONS_PATH);
   const runs = new Map<string, Run>();
   // What each task says, as the drawer's page already has it on screen. Not
@@ -466,6 +571,14 @@ export async function startBridge(): Promise<number> {
 
   const names = new PersistedMap<string>(NAMES_PATH);
   const urls = new PersistedMap<string>(URLS_PATH);
+
+  /**
+   * Which agent a task's drawer runs as: the one configured for the BasicOps
+   * workspace the task was last seen in, or `agent` for a task whose
+   * workspace we have not been told.
+   */
+  const agentFor = (task: string): string | undefined =>
+    (workspaceKey(urls.get(task)) ? cfg.agents?.[workspaceKey(urls.get(task))] : undefined) ?? cfg.agent;
   const worked = new PersistedMap<number>(WORKED_PATH);
   const RECENT = 15; // how many the drawer offers
   const REMEMBER = 60; // how many are kept, so the file cannot grow for ever
@@ -517,21 +630,21 @@ export async function startBridge(): Promise<number> {
     // Ancestors by id (the overlay stack), nearest first.
     for (const up of parents.get(id) ?? []) {
       const anc = bindings.get(up);
-      if (anc?.workdir) return { workdir: anc.workdir, sessionId: own?.sessionId, inheritedFrom: up };
+      if (anc?.workdir) return { workdir: anc.workdir, sessionId: own?.sessionId, agent: own?.agent, inheritedFrom: up };
     }
     // Then by name (the breadcrumb), nearest first. The breadcrumb has no ids,
     // so this only finds an ancestor the drawer has already seen by name.
     for (const name of [...(trails.get(id) ?? [])].reverse()) {
       const up = idNamed(name);
       const anc = up ? bindings.get(up) : undefined;
-      if (up && anc?.workdir) return { workdir: anc.workdir, sessionId: own?.sessionId, inheritedFrom: up };
+      if (up && anc?.workdir) return { workdir: anc.workdir, sessionId: own?.sessionId, agent: own?.agent, inheritedFrom: up };
     }
     // Then the project the task is open inside. The widest scope, and the last
     // asked: anything nearer has already answered.
     const project = projectOf.get(id);
     const anchored = project ? bindings.get(projectKey(project)) : undefined;
     if (project && anchored?.workdir) {
-      return { workdir: anchored.workdir, sessionId: own?.sessionId, inheritedFrom: projectKey(project) };
+      return { workdir: anchored.workdir, sessionId: own?.sessionId, agent: own?.agent, inheritedFrom: projectKey(project) };
     }
     // Nothing to inherit from any more: whatever this task last worked in
     // still beats sending it nowhere.
@@ -670,6 +783,11 @@ export async function startBridge(): Promise<number> {
 
   async function runTurn(task: string, text: string, images: Shot[] = []) {
     const bound = boundFor(task)!;
+    // Whose capabilities this turn runs with: the agent for this task's
+    // workspace. Resolved here, not at startup, so one bridge can be Roy in
+    // Taskflow and another agent in MarineGrade.
+    const setup = setupFor(agentFor(task));
+    const { caps, rules, conn, connectors, ask, agentTools, claudePath, basicopsReader } = setup;
     const abort = new AbortController();
     if (bound.inheritedFrom) console.log(`[bridge] task ${task} works in ${bound.workdir} (${sourceName(bound.inheritedFrom)}'s folder)`);
     const pending = new Map<string, Pending>();
@@ -677,12 +795,25 @@ export async function startBridge(): Promise<number> {
 
     // A session can only be resumed from the folder it started in: Claude Code
     // files transcripts per working directory.
-    const resume = bound.sessionId && sessionExists(bound.sessionId, bound.workdir) ? bound.sessionId : undefined;
-    if (bound.sessionId && !resume) console.log(`  [bridge] session ${bound.sessionId} not found under ${bound.workdir}; starting fresh`);
+    // A thread also belongs to the agent that started it: its MCP servers,
+    // its fence, its workplace lock. Handing one to a different agent would be
+    // worse than starting again, so a task whose workspace agent has changed
+    // gets a fresh thread. Bindings written before the bridge could run as
+    // more than one agent have no agent recorded, and ran as `agent`.
+    const ranAs = bound.agent ?? cfg.agent;
+    const sameAgent = ranAs === setup.name;
+    const resume = bound.sessionId && sameAgent && sessionExists(bound.sessionId, bound.workdir) ? bound.sessionId : undefined;
+    if (bound.sessionId && !resume) {
+      console.log(
+        sameAgent
+          ? `  [bridge] session ${bound.sessionId} not found under ${bound.workdir}; starting fresh`
+          : `  [bridge] session ${bound.sessionId} ran as ${ranAs ?? "no agent"}, this task now runs as ${setup.name ?? "no agent"}; starting fresh`,
+      );
+    }
     send(task, { type: "turn", state: "start", resumed: !!resume, workdir: bound.workdir });
 
     let streamed = false; // did this assistant message arrive as deltas?
-    const dirs = fenceDirs();
+    const dirs = fenceDirs(setup.name);
     // The agent's skill plugins, same as the listener passes. Without them a
     // turn is handed its own skills and then refused when it opens one: the
     // Skill tool is offered, the description is in the prompt, and reading the
@@ -775,8 +906,8 @@ export async function startBridge(): Promise<number> {
           // The agent's own environment goes either way: its skills need the
           // same credentials whether or not connectors are in play.
           ...(connectors.length
-            ? { env: { ...conn.env, ...agentEnv } }
-            : { settingSources: [] as [], env: { ...process.env, ...agentEnv } as Record<string, string> }),
+            ? { env: { ...conn.env, ...setup.env } }
+            : { settingSources: [] as [], env: { ...process.env, ...setup.env } as Record<string, string> }),
           stderr: (d: string) => {
             const line = d.trim();
             if (line) console.error(`  [claude stderr] ${line}`);
@@ -788,7 +919,7 @@ export async function startBridge(): Promise<number> {
           // The folder may be the parent's or the project's; the session is
           // this task's own. `from` keeps that distinction, so writing the
           // session here does not quietly pin an inherited folder.
-          bindings.set(task, { workdir: bound.workdir, sessionId: sid, from: bound.inheritedFrom });
+          bindings.set(task, { workdir: bound.workdir, sessionId: sid, from: bound.inheritedFrom, agent: setup.name });
         }
 
         if (m.type === "stream_event") {
@@ -1088,7 +1219,7 @@ export async function startBridge(): Promise<number> {
 
       const checked = checkDir(payload.workdir);
       if ("error" in checked) return json(400, { error: checked.error });
-      const dirs = fenceDirs();
+      const dirs = fenceDirs(agentFor(id));
       if (dirs.length && !fenceRoots(dirs, []).some((r) => checked.dir === r || checked.dir.startsWith(r + "/"))) {
         // Not a refusal so much as a question: the operator can say yes.
         return json(400, {
@@ -1101,7 +1232,9 @@ export async function startBridge(): Promise<number> {
       // The folder is part of a session's identity: a session started elsewhere
       // can't be resumed here, so moving the folder starts a new thread.
       const sessionId = prev && prev.workdir === checked.dir ? prev.sessionId : undefined;
-      bindings.set(key, { workdir: checked.dir, sessionId });
+      // The agent belongs to the session, so it travels with it: dropped
+      // here, a carried-over thread would look like it had never run.
+      bindings.set(key, { workdir: checked.dir, sessionId, agent: sessionId ? prev?.agent : undefined });
       // Binding a folder counts as working on it: it is deliberate, and it is
       // the one thing you have to do before a task can do anything at all.
       if (!whole) touch(id);
@@ -1214,26 +1347,43 @@ export async function startBridge(): Promise<number> {
       console.log(`[bridge] listening on http://127.0.0.1:${port}`);
       console.log(`[bridge] panel:  http://127.0.0.1:${port}/?t=${cfg.token}`);
       console.log(`[bridge] drawer: http://127.0.0.1:${port}/demo?t=${cfg.token}`);
-      console.log(`[bridge] claude:  ${claudePath}`);
-      console.log(`[bridge] folders: ${allowedDirs.length ? allowedDirs.join(", ") : "(any, set allowedDirs in bridge.json to fence it)"}`);
+      const all = fenceDirs();
+      console.log(`[bridge] folders: ${all.length ? all.join(", ") : "(any, set allowedDirs in bridge.json to fence it)"}`);
       if (added.size) console.log(`[bridge]   ${added.size} of those you added from the drawer`);
-      console.log(`[bridge] agent: ${cfg.agent ?? "(none, the drawer has its own capabilities)"}`);
-      // Names only. A value here would be a credential in a log the operator
-      // reads over somebody's shoulder.
-      const envNames = Object.keys(agentEnv);
-      if (envNames.length) console.log(`[bridge] agent env: ${envNames.join(", ")}`);
-      if (caps) {
-        const servers = Object.keys(caps.mcpServers ?? {});
-        console.log(`[bridge] mcp servers: ${servers.length ? servers.join(", ") : "none"}`);
-        console.log(`[bridge] plugins: ${caps.plugins?.length ? caps.plugins.map((pl) => pl.path).join(", ") : "none"}`);
-        if (caps.operatorBasicops) console.log(`[bridge] workplace: ${caps.operatorBasicops.workplaceUrl}`);
+      /**
+       * One block per agent, because a bridge serving two workspaces has two
+       * of everything below, and a single line saying "agent: roy-claude"
+       * while MarineGrade tasks run as something else is how you end up
+       * debugging the wrong agent for an hour.
+       */
+      for (const name of agentNames()) {
+        const where = Object.entries(cfg.agents ?? {})
+          .filter(([, a]) => a === name)
+          .map(([key]) => key);
+        const fallback = name === cfg.agent ? ["every other workspace"] : [];
+        const s = setupFor(name);
+        console.log(`[bridge] agent: ${name ?? "(none, the drawer has its own capabilities)"} → ${[...where, ...fallback].join(", ") || "nothing"}`);
+        console.log(`[bridge]   claude: ${s.claudePath}`);
+        // Names only. A value here would be a credential in a log the operator
+        // reads over somebody's shoulder.
+        const envNames = Object.keys(s.env);
+        if (envNames.length) console.log(`[bridge]   env: ${envNames.join(", ")}`);
+        if (s.caps) {
+          const servers = Object.keys(s.caps.mcpServers ?? {});
+          console.log(`[bridge]   mcp servers: ${servers.length ? servers.join(", ") : "none"}`);
+          console.log(`[bridge]   plugins: ${s.caps.plugins?.length ? s.caps.plugins.map((pl) => pl.path).join(", ") : "none"}`);
+          if (s.caps.operatorBasicops) console.log(`[bridge]   workplace: ${s.caps.operatorBasicops.workplaceUrl}`);
+          else console.log(`[bridge]   workplace: (none, nothing stops a turn writing to the wrong one)`);
+        }
+        console.log(
+          `[bridge]   connectors: ${s.connectors.length ? s.connectors.join(", ") : "(none, every claude.ai connector is denied)"}`,
+        );
+        console.log(
+          `[bridge]   approvals: ${s.ask ? "every write and shell call asks first" : "off, matching the agent (the fence and hooks still apply)"}`,
+        );
+        const dirs = fenceDirs(name);
+        if (dirs.length) console.log(`[bridge]   folders: ${dirs.join(", ")}`);
       }
-      console.log(
-        `[bridge] connectors: ${connectors.length ? connectors.join(", ") : "(none, every claude.ai connector is denied)"}`,
-      );
-      console.log(
-        `[bridge] approvals: ${ask ? "every write and shell call asks first" : "off, matching the agent (the fence and hooks still apply)"}`,
-      );
       console.log(`[bridge] bound tasks: ${bindings.size || "none yet"}`);
       res(port);
     });
