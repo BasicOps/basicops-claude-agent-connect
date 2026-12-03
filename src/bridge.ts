@@ -41,6 +41,7 @@ import { query, type PermissionResult, type SDKUserMessage } from "@anthropic-ai
 import { connectorPrefix, connectorsForTurn, resolveClaudeExecutable } from "./connectors.js";
 import { loadCapabilities, loadAgentEnv, type AgentCapabilities } from "./config.js";
 import { basicopsReadOnlyHook, expandHome, fenceHook, fenceRoots, workplaceLock } from "./fence.js";
+import { chromeForTurn } from "./chrome.js";
 import { RuleBook } from "./rules.js";
 import { PersistedMap, sessionExists } from "./state.js";
 
@@ -836,6 +837,12 @@ export async function startBridge(): Promise<number> {
       ...(caps?.basicopsReadOnly ? [basicopsReadOnlyHook] : []),
       ...(lock ? [lock.pre] : []),
     ];
+    // The same read-only Chrome the agent has when it answers the operator in
+    // BasicOps chat: its pinned profile, open, read and scroll only. The
+    // listener gives it on operator turns with connectors; every drawer turn is
+    // the operator's, so the same condition applies.
+    const chrome = caps?.chrome && connectors.length ? chromeForTurn(caps.chrome.deviceId) : undefined;
+    if (chrome) preToolHooks.push(chrome.hook);
 
     try {
       for await (const m of query({
@@ -852,9 +859,13 @@ export async function startBridge(): Promise<number> {
           // the drawer's own idea, so they apply only when it has no agent to
           // match (or `approvals: true` asks for them back).
           ...(ask ? { tools: CODING_TOOLS } : {}),
-          allowedTools: ask
-            ? [...AUTO_OK, ...(caps?.allowedTools ?? []), ...(connectors.length ? conn.allowedTools : [])]
-            : agentTools,
+          allowedTools: [
+            ...(ask
+              ? [...AUTO_OK, ...(caps?.allowedTools ?? []), ...(connectors.length ? conn.allowedTools : [])]
+              : agentTools),
+            ...(chrome?.allowedTools ?? []),
+          ],
+          ...(chrome ? { extraArgs: chrome.extraArgs } : {}),
           disallowedTools: BLOCKED_TOOLS,
           ...(caps?.mcpServers && Object.keys(caps.mcpServers).length ? { mcpServers: caps.mcpServers } : {}),
           ...(caps?.plugins?.length ? { plugins: caps.plugins } : {}),
@@ -893,7 +904,8 @@ export async function startBridge(): Promise<number> {
               // agent does without a restart.
               (rules ? `\n\n${rules.build([])}` : "") +
               (caps?.instructions ? `\n\n## Your operator's instructions\nFollow these unless they conflict with the rules above:\n${caps.instructions}` : "") +
-              (connectors.length ? `\n\n${conn.prompt}` : ""),
+              (connectors.length ? `\n\n${conn.prompt}` : "") +
+              (chrome ? `\n\n${chrome.prompt}` : ""),
           },
           maxTurns: 60,
           pathToClaudeCodeExecutable: claudePath,
